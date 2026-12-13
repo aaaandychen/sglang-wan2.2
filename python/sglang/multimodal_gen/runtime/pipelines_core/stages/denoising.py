@@ -8,6 +8,7 @@ Denoising stage for diffusion pipelines.
 import gc
 import inspect
 import math
+import os
 import time
 import weakref
 from collections.abc import Callable
@@ -2059,6 +2060,15 @@ class DenoisingStage(PipelineStage):
             pipeline_config=server_args.pipeline_config,
         )
         self._finalize_denoising_loop(ctx, batch, server_args)
+        latent_dir = os.environ.get("SGLANG_WAN_FINAL_LATENTS")
+        if latent_dir and not ctx.is_warmup and (
+            not torch.distributed.is_initialized() or torch.distributed.get_rank() == 0
+        ):
+            from pathlib import Path
+            import hashlib
+
+            key = hashlib.sha256(str(batch.request_id).encode()).hexdigest()
+            torch.save(batch.latents.detach().cpu().contiguous(), Path(latent_dir) / (key + ".pt"))
         return batch
 
     def _run_denoising_loop(
@@ -2078,6 +2088,13 @@ class DenoisingStage(PipelineStage):
         # to avoid device-sync caused by timestep comparison
         timesteps_cpu = ctx.timesteps.cpu()
         num_timesteps = timesteps_cpu.shape[0]
+        # Optional benchmark trace. Consecutive boundaries on the same stream
+        # include expert changes, parallel collectives and scheduler updates.
+        trace_dir = os.environ.get("SGLANG_WAN_STEP_TRACE")
+        trace_steps = bool(trace_dir and not ctx.is_warmup and num_timesteps)
+        if trace_steps:
+            boundaries = [torch.cuda.Event(enable_timing=True) for _ in range(num_timesteps + 1)]
+            experts = []
         progress_step_interval = ctx.extra.get(
             "progress_step_interval", ctx.scheduler.order
         )
@@ -2111,6 +2128,8 @@ class DenoisingStage(PipelineStage):
                             record_as_step=True,
                         ),
                     ):
+                        if trace_steps:
+                            boundaries[step_index].record()
                         step = self._prepare_step_state(
                             ctx,
                             batch,
@@ -2120,6 +2139,8 @@ class DenoisingStage(PipelineStage):
                             timesteps_cpu,
                         )
                         self._run_denoising_step(ctx, step, batch, server_args)
+                        if trace_steps:
+                            experts.append("high" if step.current_model is self.transformer else "low")
                         if collect_trajectory:
                             self._record_trajectory(ctx, step, batch, server_args)
 
@@ -2133,6 +2154,24 @@ class DenoisingStage(PipelineStage):
 
                         if not ctx.is_warmup:
                             self.step_profile()
+
+        if trace_steps:
+            import json
+            from pathlib import Path
+
+            boundaries[-1].record()
+            boundaries[-1].synchronize()
+            rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
+            record = dict(
+                request_id=batch.request_id,
+                rank=rank,
+                timesteps=timesteps_cpu.tolist(),
+                experts=experts,
+                ms=[a.elapsed_time(b) for a, b in zip(boundaries[:-1], boundaries[1:])],
+                loop_ms=boundaries[0].elapsed_time(boundaries[-1]),
+            )
+            with (Path(trace_dir) / f"steps-rank{rank}.jsonl").open("a") as f:
+                print(json.dumps(record), file=f)
 
         denoising_end_time = time.time()
 

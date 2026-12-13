@@ -32,6 +32,9 @@ class WanImageToVideoPipeline(LoRAPipeline, ComposedPipelineBase):
     ]
 
     def initialize_pipeline(self, server_args: ServerArgs):
+        # SchedulerLoader already applied the checkpoint override and flow shift.
+        if server_args.pipeline_config.scheduler_class_override == "WanStepDistillScheduler":
+            return
         self.modules["scheduler"] = FlowUniPCMultistepScheduler(
             shift=server_args.pipeline_config.flow_shift
         )

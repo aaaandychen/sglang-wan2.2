@@ -1508,6 +1508,7 @@ class WanTransformer3DModel(CachableDiT, LayerwiseOffloadableModuleMixin):
             and entry[1][0][0].device == context.device
         ):
             cached[key] = entry
+            logger.info_once("Wan cross-attention reused request-local text K/V")
             return entry[1]
         # the other expert is done with its K/V; keep this model's other CFG branch
         mine = [k for k in cached if k[0] == id(self)]

@@ -334,6 +334,11 @@ class Wan2_2_I2V_A14B_Config(WanI2V720PConfig):
         super().__post_init__()
         self.dit_config.boundary_ratio = self.boundary_ratio
 
+    def get_latent_dtype(self, prompt_dtype: torch.dtype) -> torch.dtype:
+        if self.scheduler_class_override == "WanStepDistillScheduler":
+            return torch.float32
+        return super().get_latent_dtype(prompt_dtype)
+
     def get_model_deployment_config(self) -> ModelDeploymentConfig:
         # both 14B experts plus T5 take ~66 GB per GPU; 120 keeps 80 GB cards streaming
         return ModelDeploymentConfig(
