@@ -197,15 +197,68 @@ class TextEncodingStage(ConditionEncodingStage):
         self.text_encoders = text_encoders
         self._dp_choice_logged = False
 
+    @staticmethod
+    def _wan_text_group(server_args):
+        if not getattr(server_args, "wan_rank0_text_encoder", False):
+            return None
+        from sglang.multimodal_gen.configs.pipeline_configs.wan import (
+            Wan2_2_I2V_A14B_Config,
+        )
+
+        # All ranks must execute exactly the same broadcasts. A local cache hit
+        # or a sharded encoder would instead enter a different collective.
+        if (
+            type(server_args.pipeline_config) is not Wan2_2_I2V_A14B_Config
+            or server_args.encoder_parallel != "replicate"
+            or server_args.tp_size != 1
+            or server_args.cfg_parallel_degree != 1
+            or not server_args.disable_conditioning_cache
+        ):
+            raise ValueError(
+                "--wan-rank0-text-encoder requires Wan2.2 I2V A14B, "
+                "--encoder-parallel replicate, TP=CFG=1 and --disable-conditioning-cache"
+            )
+        if not model_parallel_is_initialized():
+            raise RuntimeError("Wan broadcast needs an initialized replica group")
+        return get_replica_group()
+
+    @staticmethod
+    def _broadcast_wan_conditioning(group, encode):
+        # Preserve the postprocessed dtype, variable masks and Python lengths.
+        # The coordinator sends tensor metadata on the CPU group and data on GPU.
+        payload = None
+        if group.rank_in_group == 0:
+            try:
+                emb, mask, pooled, emb_mask, lengths = encode()
+                payload = dict(
+                    embeds=emb.contiguous(),
+                    mask=mask.contiguous() if mask is not None else None,
+                    pooled=pooled.contiguous() if pooled is not None else None,
+                    embeds_mask=emb_mask.contiguous() if emb_mask is not None else None,
+                    lengths=lengths,
+                )
+            except Exception:
+                group.broadcast_tensor_dict({"failed": True})
+                raise
+        data = group.broadcast_tensor_dict(payload)
+        if data.get("failed"):
+            raise RuntimeError("Wan text encoding failed on replica leader")
+        return tuple(
+            data[k] for k in ("embeds", "mask", "pooled", "embeds_mask", "lengths")
+        )
+
     def component_uses(
         self, server_args: ServerArgs, stage_name: str | None = None
     ) -> list[ComponentUse]:
         stage_name = self._component_stage_name(stage_name)
+        group = self._wan_text_group(server_args)
+        encode_here = group is None or group.rank_in_group == 0
         return [
             ComponentUse(
                 stage_name=stage_name,
                 component_name="text_encoder" if i == 0 else f"text_encoder_{i + 1}",
-                preferred_ready_after_request=i == 0,
+                preferred_ready_after_request=encode_here and i == 0,
+                allow_prefetch=encode_here,
                 start_at_stage_entry=False,
                 target_dtype=resolve_component_precision_override(
                     server_args,
@@ -776,22 +829,28 @@ class TextEncodingStage(ConditionEncodingStage):
                     cache_group = get_tp_group()
             # library and batch-DP positives retain consumed outputs only within
             # the group; preferred negatives also use the bounded device cache
-            conditioning = cached_encoder_call(
-                text_encoder,
-                (cache_inputs,),
-                {
-                    "encoder_index": i,
-                    "return_attention_mask": return_attention_mask,
-                    "device": str(target_device),
-                    "dtype": dtype,
-                },
-                encode_conditioning,
-                cache_group,
-                namespace=self,
-                nested=dp_group is not None,
-                share_in_group=True,
-                cross_request=native_encoder and dp_group is None,
-            )
+            leader_group = self._wan_text_group(server_args)
+            if leader_group is not None:
+                conditioning = self._broadcast_wan_conditioning(
+                    leader_group, encode_conditioning
+                )
+            else:
+                conditioning = cached_encoder_call(
+                    text_encoder,
+                    (cache_inputs,),
+                    {
+                        "encoder_index": i,
+                        "return_attention_mask": return_attention_mask,
+                        "device": str(target_device),
+                        "dtype": dtype,
+                    },
+                    encode_conditioning,
+                    cache_group,
+                    namespace=self,
+                    nested=dp_group is not None,
+                    share_in_group=True,
+                    cross_request=native_encoder and dp_group is None,
+                )
             # a hit can leave weights retained by warmup or the previous request
             self.finish_unused_declared_component(
                 component_name="text_encoder" if i == 0 else f"text_encoder_{i + 1}",

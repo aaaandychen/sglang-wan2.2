@@ -1944,6 +1944,10 @@ def run_scheduler_process(
             }
         )
         scheduler.event_loop()
+        # Captured collectives can retain NCCL communicators. On a clean stop
+        # release graph references on every rank before process group teardown.
+        if server_args.enable_breakable_cuda_graph:
+            scheduler.worker._drop_breakable_cuda_graphs("worker shutdown")
     except (_FatalDistributedForward, _FatalDeviceError) as e:
         logger.exception("Worker %d cannot safely continue: %s", rank, e)
         # CUDA/NCCL teardown can hang on a peer's collective and a broken

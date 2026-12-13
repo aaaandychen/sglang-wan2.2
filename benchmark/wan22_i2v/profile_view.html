@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wan2.2 I2V · GPU 时间线</title>
+<style>
+body{color:#193145;background:#f5f7f8;margin:32px auto;max-width:1260px;padding:0 24px;font:15px/1.6 system-ui}
+article{background:white;padding:20px;margin:16px 0;border-radius:10px;border:1px solid #dae2e7;overflow:auto}
+header{font-size:23px;font-weight:700}small,p{color:#51667a}table{font:14px/1.45 system-ui;font-variant-numeric:tabular-nums;border-collapse:collapse;width:100%;white-space:nowrap}
+td,th{text-align:right;padding:7px;border-bottom:1px solid #e3e9eb}td:first-child,th:first-child{text-align:left}
+tr:hover{background:#f1f7ff}tr[data-sub="true"]{background:#f2f7f9}
+canvas{width:100%;height:410px;display:block;min-width:760px}select{padding:6px 10px;margin-left:15px}
+#hover{height:24px;color:#125d70;font-variant-numeric:tabular-nums}b{font-weight:650}
+</style>
+<header>Wan2.2 I2V · 四步 FP8 稠密推理</header>
+<div id="subtitle"></div>
+<article><b>四卡时间线</b>　<small>上排取 GPU 0 的 CPU 阶段标记，下排取四卡各步首核至末核。横轴为请求开始后的秒数，颜色深浅表示该时间段内的活跃比例。</small>
+<canvas id="plot" width="2400" height="820"></canvas><div id="hover">移动鼠标查看时间和阶段</div></article>
+<article><b>按阶段查看 GPU 活动（毫秒）</b><select id="choice"></select>
+<p>下表通过 CUDA correlation ID 将每个去噪步在当前线程提交的核与 GPU 执行时间关联。首核至末核包含中间的空隙和等待，不包括单独的拷贝。核活跃为这些核执行时间的并集。</p>
+<table><thead><tr><th>去噪步</th><th>首核开始</th><th>末核结束</th><th>首核至末核</th><th>核活跃</th><th>FP8 注意力</th><th>FP8 主核次数</th></tr></thead><tbody id="steps"></tbody></table>
+<p>每一行按该卡对应的 CPU NVTX 时间窗口统计。GPU 操作异步执行，可能跨越窗口。FP8 注意力只统计名称中含 fp8_attention 的主核。解码阶段可包含视频写出。</p>
+<table><thead><tr><th>阶段</th><th>开始</th><th>窗口长度</th><th>GPU 活动</th><th>非 NCCL 核</th><th>其中 FP8 注意力</th><th>NCCL 核</th><th>H2D</th><th>D2H</th><th>无记录活动</th></tr></thead><tbody id="stats"></tbody></table>
+<p>同一类别的重叠区间只计一次。不同类别可能并行，不能相加推算耗时。NCCL 核包含等待时间，H2D 包含所有主机到设备的复制。窗口内没有记录到活动的部分不等于可消除的开销。</p></article>
+<script>
+const data=/*TRACE_DATA*/null;
+const el=id=>document.getElementById(id), canvas=el("plot"), ctx=canvas.getContext("2d");
+const colors=["#127e76","#6f55ba","#d38c22","#5982b1"], labels=["非 NCCL 核","NCCL","H2D","其他复制和填充"];
+const step=r=>r.nvtx.startsWith("denoising_step_"), stage=r=>r.nvtx.startsWith("stage_");
+function title(r){
+ if(step(r)){const n=+r.nvtx.split("_")[2];return "Step "+(n+1)+" · "+(n<2?"高噪":"低噪")}
+ const s=r.nvtx.replace(/^stage_/,"").replace(/_/g,"").toLowerCase();
+ return s.includes("validation")?"输入校验":s.includes("text")?"T5 编码":s.includes("denois")?"去噪":s.includes("decod")?"解码与写出":s.includes("image")?"条件图编码":s.includes("latent")?"Latent 准备":s.includes("timestep")?"时间步准备":r.nvtx==="generate"?"完整请求":r.nvtx;
+}
+const rows=data.rows.filter(r=>stage(r)||step(r)||r.nvtx==="generate");
+const axis=rows.filter(r=>r.gpu===0 && stage(r)),gpus=Object.keys(data.lanes);
+for(const nvtx of new Set(data.launches.filter(step).map(r=>r.nvtx))){
+ const launches=data.launches.filter(r=>r.nvtx===nvtx);
+ const start_ms=Math.min(...launches.map(r=>r.first_gpu_ms));
+ axis.push({nvtx,start_ms,wall_ms:Math.max(...launches.map(r=>r.last_gpu_ms))-start_ms});
+}
+el("subtitle").textContent=data.name+"　·　"+(data.total/1000).toFixed(3)+" 秒　·　Nsight Systems 正式请求，已排除预热";
+const choice=el("choice");
+for(const g of gpus) choice.add(new Option("GPU "+g,g));
+function table(){
+ el("steps").replaceChildren();
+ for(const r of data.launches.filter(r=>r.gpu===+choice.value&&step(r))){
+  const tr=el("steps").insertRow();
+  tr.insertCell().textContent=title(r)+"  t="+r.nvtx.split("_t").pop();
+  for(const k of ["first_gpu_ms","last_gpu_ms","kernel_span_ms","kernel_active_ms","fp8_attention_ms"])tr.insertCell().textContent=r[k].toFixed(2);
+  tr.insertCell().textContent=r.fp8_attention_calls;
+ }
+ el("stats").replaceChildren();
+ for(const r of rows.filter(r=>r.gpu===+choice.value&&!step(r))){
+  const tr=el("stats").insertRow();tr.dataset.sub=step(r);
+  tr.title=r.nvtx;
+  tr.insertCell().textContent=(step(r)?"　":"")+title(r);
+  for(const k of ["start_ms","wall_ms","busy_ms","compute_ms","fp8_attention_ms","nccl_ms","h2d_ms","d2h_ms","idle_ms"])tr.insertCell().textContent=r[k].toFixed(2);
+ }
+}
+choice.onchange=table;table();
+const X=136,W=1048;
+function draw(cursor){
+ ctx.setTransform(2,0,0,2,0,0);ctx.clearRect(0,0,1200,410);
+ ctx.font="13px system-ui";
+ for(let i=0;i<4;i++){
+ ctx.fillStyle=colors[i];ctx.fillRect(X+190*i,10,11,11);ctx.fillStyle="#314d5a";ctx.fillText(labels[i],X+190*i+16,21);
+ }
+ ctx.fillStyle="#526677";ctx.fillText("CPU 阶段",5,45);ctx.fillText("GPU 去噪步",5,66);
+ for(const r of axis){
+  const x=X+r.start_ms*W/data.total,w=r.wall_ms*W/data.total,y=step(r)?51:30;
+  ctx.fillStyle=step(r)?"#d7e1f7":"#e5efef";ctx.fillRect(x,y,Math.max(1,w-1),20);
+  ctx.fillStyle="#263e50";if(w>40)ctx.fillText(title(r),x+4,y+15,w-8);
+ }
+ gpus.forEach((g,j)=>{
+ const y=80+j*74;ctx.fillStyle="#193145";ctx.fillText("GPU "+g,2,y+34);
+ data.lanes[g].forEach((track,k)=>{
+ ctx.fillStyle="#526677";ctx.fillText(["计算","通信","H2D","其他"][k],80,y+15*k+11);
+ ctx.fillStyle="#eff2f4";ctx.fillRect(X,y+15*k,W,13);
+ ctx.fillStyle=colors[k];track.forEach((v,i)=>{if(v){ctx.globalAlpha=Math.min(1,.22+v/125);ctx.fillRect(X+W*i/track.length,y+15*k,W/track.length+.15,13)}});
+ ctx.globalAlpha=1;
+ });
+ });
+ ctx.fillStyle="#476170";for(let j=0;j<=10;j++)ctx.fillText((data.total*j/10000).toFixed(1)+"s",X+j*W/10-14,396);
+ if(cursor!==undefined){ctx.fillStyle="#304256";ctx.fillRect(cursor,28,1,342)}
+}
+draw();
+canvas.onmousemove=e=>{
+ const x=e.offsetX*1200/canvas.clientWidth,t=(x-X)*data.total/W;
+ if(t<0||t>data.total)return;
+ draw(x); el("hover").textContent=(t/1000).toFixed(3)+" 秒　"+axis.filter(r=>r.start_ms<=t&&t<r.start_ms+r.wall_ms).map(title).join(" / ");
+};
+canvas.onmouseleave=()=>draw();
+</script></html>

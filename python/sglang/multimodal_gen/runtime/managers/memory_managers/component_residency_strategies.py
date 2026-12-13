@@ -303,9 +303,15 @@ class ComponentOffloadStrategy(ComponentResidencyStrategy):
 class SnapshotOffloadStrategy(ComponentOffloadStrategy):
     """Keep CPU weights during device use; restore them without weight D2H."""
 
-    def __init__(self, *, pin_budget: HostPinBudget | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        pin_budget: HostPinBudget | None = None,
+        device_dtype: torch.dtype | None = None,
+    ) -> None:
         super().__init__()
         self._pin_budget = pin_budget
+        self._device_dtype = device_dtype
 
     def _load_component(self, module: nn.Module, use: ComponentUse) -> None:
         if weight_snapshot(module) is not None and not _module_ready_on_local_device(
@@ -318,7 +324,12 @@ class SnapshotOffloadStrategy(ComponentOffloadStrategy):
             capture_weight_snapshot(
                 module, pin_budget=self._pin_budget, component_name=use.component_name
             )
-        super()._load_component(module, use)
+        if self._device_dtype is None:
+            super()._load_component(module, use)
+        else:
+            # A non-blocking dtype-changing upload preserves the CPU snapshot.
+            # Convert the floating-point parameters before the encoder runs.
+            _module_to_local_device(module, dtype=self._device_dtype)
 
     def finish_use(
         self, module: nn.Module, use: ComponentUse, state: ResidencyState

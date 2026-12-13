@@ -1,5 +1,7 @@
 **Wan2.2 I2V A14B 四步稠密基线**
 
+[四卡性能报告与复测数据](reports/stage0/stage0.md) · 推荐使用 `t5-layer`，保留 `layer` 作为原始对照。10 个固定样本平均耗时从 26.42 秒降至 25.57 秒，输出 MP4 逐字节一致。报告包含逐样本计时、显存口径、精度对照和复跑命令。
+
 在 kevin2 的 `/workspace/sglang-wan2.2` 下执行。首次运行用 `setup.sh` 创建容器，之后复用 `wan22-i2v`。容器只使用物理 GPU 0–3。旧容器 `wan22-stage02` 的挂载已不适用于本脚本。
 
 ```bash
@@ -57,5 +59,42 @@ docker exec -e CUDA_VISIBLE_DEVICES= wan22-i2v bash -c 'python /sgl-workspace/sg
 
 - VBench-I2V 固定子集 10 条，1280×720、81 帧、16 fps、seed 42。先逐条导出视频和 FP32 latent，随后两轮计时。20 次平均 26.42 秒，最慢单次 27.01 秒，平均去噪 17.59 秒，峰值 26,620 MB。计时成片逐个与本配置的参考 MP4 比较，20 个 SHA-256 全部相同。这只验证重复性，未评定蒸馏相对原版的画质。
 - i2v-07 的逐层卸载热跑均值 26.16 秒，整专家卸载 28.52 秒。后者命中了请求内文本 K/V，整条请求仍较慢。两者与历史四步参考 latent MSE 均为 0。历史 trace 显示每卡各有 160 次 FP8 自注意力、322 次 QK RMSNorm + RoPE 融合和 484 次残差归一化调制融合调用。量化 Linear 未通过 Linear + GELU 融合的适用性检查。
-- 区域编译在第二次文本编码时显存不足。TP2 × Ulysses2 双专家常驻在第二次条件图编码时显存不足。Graph 预热需显式设置 `enable_sequence_shard=true`，否则曾出现 302,400 token。正确长度下两个专家都捕获成功，但随后换入 T5 显存不足。将 T5 改为逐层加载后去噪报 CUDA 非法访存，原因尚未定位。以上配置不进入基准。
+- 区域编译在第二次文本编码时显存不足。TP2 × Ulysses2 双专家常驻在第二次条件图编码时显存不足。Graph 预热需显式设置 `enable_sequence_shard=true`，否则曾出现 302,400 token。正确长度下两个专家都捕获成功，但随后换入 T5 显存不足。早期将 T5 改为逐层加载后曾在去噪时触发 CUDA 非法访存，修复结果见下文。以上配置不进入基准。
 - 原始数据位于 `/workspace/sglang-wan2.2/benchmark/wan22_i2v/.local/results/audit/layer-20261213T082154`。读取 `suite.json` 获取逐条用时，`report.json` 查看配置对照。当前结论仅覆盖已测组合。
+
+**四卡全流程 GPU 时间线**
+
+在 kevin2 的仓库根目录执行，先按前文启动一次 `wan22-i2v` 容器。采集模式沿用四步稠密 `layer` 的推理参数，额外打开 Nsight Systems 和 SGLang 逐层 NVTX。以下命令先预热一个请求，再测一个同样本请求。
+
+```bash
+set -e
+cd /workspace/sglang-wan2.2/benchmark/wan22_i2v
+docker exec wan22-i2v bash /sgl-workspace/sglang/benchmark/wan22_i2v/run.sh profile --ids i2v-07 --repeat 1
+run=$(cat .local/results/audit/profile.latest)
+docker exec wan22-i2v nsys export --type sqlite -o "$run/trace.sqlite" "$run/trace.nsys-rep"
+python3 profile_report.py ".local/results/audit/$(basename "$run")"
+```
+
+- 在 Nsight Systems 打开 `trace.nsys-rep`，搜索 `wan_request/01-i2v-07` 并放大该时间段。主进程标出了 generate 的起止，四个工作进程标出了 stage、denoising_step、predict_noise 和 scheduler_step。首个 `wan_warmup/` 请求不进入报告。
+- 浏览器打开 `01-i2v-07.html` 可直接看四卡时间线。逐卡明细保存在 `.stages.csv`，按窗口和核函数汇总的调用次数、执行时长保存在 `.kernels.csv`。多个正式请求可用 `--index 1` 查看第二条。
+- 每个窗口由本卡工作进程的 CPU NVTX 起止时间定义。GPU 核、拷贝和填充按与窗口相交的区间统计，同类活动取时间并集。拷贝字节按开始时刻归属。异步提交可能让 GPU 工作跨过阶段边界。NCCL 可能包含等待，不能把 NCCL 时长直接当成通信优化收益。开启逐层标记会增加开销，性能对比仍以不开 profiler 的多样本数据为准。
+- `.launches.csv` 用进程和 correlation ID 关联 CUDA API 与 kernel，再按提交线程和调用时间归属 NVTX 标记。查看每个去噪步的 GPU 时间请看该表的 `kernel_span_ms`，或 HTML 的去噪步表。图中步骤横条从四卡最早的首核开始，到最晚的末核结束。主机可提前提交下一步，不能用进度条或 CPU 标记的宽度代替 GPU 执行时间。
+
+**I2V 去噪拆分和四卡捕图验证**
+
+`stage0_analysis.py` 读取上述 profile 模式导出的 SQLite。针对仅一条正式请求、四步、两个专家各执行两步、每步 40 层的 Wan2.2 I2V 配置执行检查。复算当前 trace 时直接传入其目录。
+
+```bash
+cd /workspace/sglang-wan2.2/benchmark/wan22_i2v
+python3 -B stage0_analysis.py .local/results/audit/profile-20261213T111203
+```
+
+- `stage0.json` 记录六段墙上时间及其他差额。高低噪按 CUDA API 的 correlation ID 关联四卡实际执行的首核和末核。交界处的 H2D 和 cudaFree 分别计算时间交集。API 与空档重叠不能单独证明因果。
+- `kernel_groups.csv` 按 NVTX 子模块和核名分别统计自注意力、跨注意力、投影、FFN、通信等。`a2a.csv` 对齐四卡每层两次交换。提前到达时间表示该卡的通信核比最后一张卡早启动多久，不等于纯等待。
+- `amdahl.csv` 给出分卡敏感度估算。固定其他开销并假设相应耗时完全从关键路径扣除。四卡开销不能相加。
+
+下列独立测试要在 GPU 0–3 空闲时执行。按真实尺寸验证 SGLang 的 Ulysses 交换和 FP8 Attention 单层 CUDA Graph 回放，需要四卡可用。它不加载完整权重。修复 RoPE 缓存生命周期后，整网分段图已通过两个样本的回放检查。去噪仍慢于 Eager，退出时也观察到 worker 超时，暂不默认启用。
+
+```bash
+docker exec -e OMP_NUM_THREADS=2 wan22-i2v torchrun --nnodes=1 --master-addr=127.0.0.1 --master-port=29568 --nproc-per-node=4 /sgl-workspace/sglang/benchmark/wan22_i2v/graph_probe.py
+```

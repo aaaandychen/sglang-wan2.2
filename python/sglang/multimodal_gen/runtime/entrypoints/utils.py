@@ -359,6 +359,13 @@ def _cuda_video_ffmpeg_command(
         "-i",
         "pipe:0",
     ]
+    # Limit only the RGB -> YUV filter pool on hosts with many CPUs.
+    # Keep libx264's preset, rate control and encoder thread count unchanged.
+    filter_threads = os.environ.get("SGLANG_DIFFUSION_FFMPEG_FILTER_THREADS")
+    if filter_threads is not None:
+        if not filter_threads.isdecimal() or int(filter_threads) <= 0:
+            raise ValueError("FFmpeg filter thread count must be a positive integer")
+        command[1:1] = ["-filter_threads", filter_threads]
     if wav_path is None:
         command += ["-an"]
     else:

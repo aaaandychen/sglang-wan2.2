@@ -21,6 +21,9 @@ from sglang.kernels.ops.diffusion import (
 )
 from sglang.multimodal_gen.configs.models.dits import WanVideoConfig
 from sglang.multimodal_gen.configs.models.fsdp import is_block
+from sglang.multimodal_gen.runtime.breakable_cuda_graph.capture_refs import (
+    retain_capture_inputs,
+)
 from sglang.multimodal_gen.runtime.distributed import (
     divide,
     get_sp_group,
@@ -1685,6 +1688,10 @@ class WanTransformer3DModel(CachableDiT, LayerwiseOffloadableModuleMixin):
                 post_patch_width,
                 hidden_states.device,
             )
+            # Both experts share the method's single-entry LRU. Switching
+            # experts can evict pointers baked into the first graph segment.
+            if not torch.compiler.is_compiling():
+                retain_capture_inputs(freqs_cos, freqs_sin)
             freqs_cis = (freqs_cos.float(), freqs_sin.float())
             complex_freqs = torch.complex(
                 freqs_cos.float(), freqs_sin.float()

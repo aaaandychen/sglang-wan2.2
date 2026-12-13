@@ -102,6 +102,26 @@ def build_component_residency_strategy(
     pin_budget: HostPinBudget | None = None,
 ) -> ComponentResidencyStrategy:
     residency_mode = server_args.residency_mode(component_name)
+    if component_name == "text_encoder" and getattr(
+        server_args, "wan_t5_fp32_on_device", False
+    ):
+        from sglang.multimodal_gen.configs.pipeline_configs.wan import (
+            Wan2_2_I2V_A14B_Config,
+        )
+
+        if (
+            type(server_args.pipeline_config) is not Wan2_2_I2V_A14B_Config
+            or tuple(server_args.pipeline_config.text_encoder_precisions) != ("bf16",)
+            or server_args.component_precisions.get(component_name) is not None
+            or residency_mode != SNAPSHOT_OFFLOAD
+            or is_fsdp_managed_module(module)
+            or is_layerwise_offloaded_module(module)
+        ):
+            raise ComponentResidencyError(
+                "--wan-t5-fp32-on-device needs Wan2.2 I2V, BF16 encoder weights "
+                "and an unsharded text_encoder=snapshot-offload"
+            )
+        return SnapshotOffloadStrategy(pin_budget=pin_budget, device_dtype=torch.float32)
     if is_layerwise_offloaded_module(module):
         return LayerwiseOffloadStrategy()
     if residency_mode == LAYERWISE_OFFLOAD:

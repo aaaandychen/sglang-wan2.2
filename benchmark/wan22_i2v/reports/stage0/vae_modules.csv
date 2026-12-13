@@ -1,0 +1,105 @@
+gpu,stage,module,example,first_ms,last_ms,active_ms,conv_ms,n
+0,encode,conv_in,"ImageVAEEncodingStage.vae.encoder.conv_in in=[[1, 3, 1, 184, 1280]]",1205.141053,3363.903084,28.738862,0.0,250
+0,encode,conv_out,"ImageVAEEncodingStage.vae.encoder.conv_out in=[[1, 384, 1, 23, 160]]",1271.082145,3472.240723,7.762453,4.489678,253
+0,encode,down_blocks.0,"ImageVAEEncodingStage.vae.encoder.down_blocks.0.conv1 in=[[1, 96, 1, 184, 1280]]",1208.684038,3387.773325,490.134586,237.97502,819
+0,encode,down_blocks.1,"ImageVAEEncodingStage.vae.encoder.down_blocks.1.conv1 in=[[1, 96, 1, 184, 1280]]",1222.839881,3411.711918,484.210284,237.989675,819
+0,encode,down_blocks.10,"ImageVAEEncodingStage.vae.encoder.down_blocks.10.conv1 in=[[1, 384, 1, 23, 160]]",1252.565235,3464.458045,24.938462,15.31108,901
+0,encode,down_blocks.2,,1229.944699,3414.75359,61.166878,11.183519,231
+0,encode,down_blocks.3,"ImageVAEEncodingStage.vae.encoder.down_blocks.3.conv_shortcut in=[[1, 96, 1, 92, 640]]",1230.734877,3429.669023,300.15573,181.206068,964
+0,encode,down_blocks.4,"ImageVAEEncodingStage.vae.encoder.down_blocks.4.conv1 in=[[1, 192, 1, 92, 640]]",1234.59191,3447.507407,360.539564,235.051691,819
+0,encode,down_blocks.5,"ImageVAEEncodingStage.vae.encoder.down_blocks.5.time_conv in=[[1, 192, 5, 46, 320]]",1239.47413,3449.599669,41.889805,13.34355,371
+0,encode,down_blocks.6,"ImageVAEEncodingStage.vae.encoder.down_blocks.6.conv_shortcut in=[[1, 192, 1, 46, 320]]",1239.907539,3454.889731,107.264022,82.765756,884
+0,encode,down_blocks.7,"ImageVAEEncodingStage.vae.encoder.down_blocks.7.conv1 in=[[1, 384, 1, 46, 320]]",1243.497628,3461.623062,137.123816,107.854268,779
+0,encode,down_blocks.8,"ImageVAEEncodingStage.vae.encoder.down_blocks.8.time_conv in=[[1, 384, 3, 23, 160]]",1247.516166,3462.284408,12.851684,1.206055,392
+0,encode,down_blocks.9,"ImageVAEEncodingStage.vae.encoder.down_blocks.9.conv1 in=[[1, 384, 1, 23, 160]]",1248.380648,3463.372282,22.672538,15.316137,901
+0,encode,mid_block,"ImageVAEEncodingStage.vae.encoder.mid_block.resnets.0.conv1 in=[[1, 384, 1, 23, 160]]",1257.102718,3471.87397,157.626267,30.605171,2390
+0,encode,nonlinearity,,1271.075617,3471.906322,0.062784,0.0,21
+0,encode,norm_out,,1271.047649,3471.902898,0.50045,0.0,126
+0,encode,other,,1204.908444,3472.331507,3.141189,0.0,250
+0,decode,conv_in,"decoding_stage.vae.decoder.conv_in in=[[1, 16, 1, 23, 160]]",21122.564744,25609.875158,1.12762,0.516097,168
+0,decode,conv_out,"decoding_stage.vae.decoder.conv_out in=[[1, 96, 1, 184, 1280]]",21216.555039,25839.723049,157.340854,121.918991,189
+0,decode,mid_block,"decoding_stage.vae.decoder.mid_block.resnets.0.conv1 in=[[1, 384, 1, 23, 160]]",21123.994604,25618.938961,188.988631,69.445934,1489
+0,decode,norm_out,,21216.31795,25831.791505,9.576093,0.0,21
+0,decode,other,,21218.811557,25840.862764,22.040133,0.0,147
+0,decode,up_blocks.0,"decoding_stage.vae.decoder.up_blocks.0.resnets.0.conv1 in=[[1, 384, 1, 23, 160]]",21138.138006,25625.460037,134.999062,106.68605,1547
+0,decode,up_blocks.1,"decoding_stage.vae.decoder.up_blocks.1.resnets.0.conv_shortcut in=[[1, 192, 1, 46, 320]]",21145.929229,25665.933471,826.17205,663.025959,1631
+0,decode,up_blocks.2,"decoding_stage.vae.decoder.up_blocks.2.resnets.0.conv1 in=[[1, 192, 1, 92, 640]]",21169.586835,25747.718164,1640.75065,1382.592592,1427
+0,decode,up_blocks.3,"decoding_stage.vae.decoder.up_blocks.3.resnets.0.conv1 in=[[1, 96, 1, 184, 1280]]",21192.20671,25831.318191,1664.600672,1304.35028,1197
+1,encode,conv_in,"ImageVAEEncodingStage.vae.encoder.conv_in in=[[1, 3, 1, 184, 1280]]",1207.486354,3363.864078,32.44903,0.0,250
+1,encode,conv_out,"ImageVAEEncodingStage.vae.encoder.conv_out in=[[1, 384, 1, 23, 160]]",1271.545876,3472.25523,6.684081,4.482572,253
+1,encode,down_blocks.0,"ImageVAEEncodingStage.vae.encoder.down_blocks.0.conv1 in=[[1, 96, 1, 184, 1280]]",1215.440418,3387.811459,485.41969,237.617658,819
+1,encode,down_blocks.1,"ImageVAEEncodingStage.vae.encoder.down_blocks.1.conv1 in=[[1, 96, 1, 184, 1280]]",1222.873105,3411.7526,484.4313,237.583545,819
+1,encode,down_blocks.10,"ImageVAEEncodingStage.vae.encoder.down_blocks.10.conv1 in=[[1, 384, 1, 23, 160]]",1253.002798,3464.465613,21.862574,15.198814,901
+1,encode,down_blocks.2,,1229.974911,3414.777791,61.105125,11.077559,231
+1,encode,down_blocks.3,"ImageVAEEncodingStage.vae.encoder.down_blocks.3.conv_shortcut in=[[1, 96, 1, 92, 640]]",1230.731553,3429.695232,300.266139,180.764352,964
+1,encode,down_blocks.4,"ImageVAEEncodingStage.vae.encoder.down_blocks.4.conv1 in=[[1, 192, 1, 92, 640]]",1234.616425,3447.537031,360.859075,234.626518,819
+1,encode,down_blocks.5,"ImageVAEEncodingStage.vae.encoder.down_blocks.5.time_conv in=[[1, 192, 5, 46, 320]]",1239.502963,3449.635628,41.758647,13.194105,371
+1,encode,down_blocks.6,"ImageVAEEncodingStage.vae.encoder.down_blocks.6.conv_shortcut in=[[1, 192, 1, 46, 320]]",1239.915891,3454.919544,107.622021,82.588944,884
+1,encode,down_blocks.7,"ImageVAEEncodingStage.vae.encoder.down_blocks.7.conv1 in=[[1, 384, 1, 46, 320]]",1243.171674,3461.658055,137.441348,107.656776,779
+1,encode,down_blocks.8,"ImageVAEEncodingStage.vae.encoder.down_blocks.8.time_conv in=[[1, 384, 3, 23, 160]]",1247.526371,3462.301864,12.492667,1.168197,392
+1,encode,down_blocks.9,"ImageVAEEncodingStage.vae.encoder.down_blocks.9.conv1 in=[[1, 384, 1, 23, 160]]",1248.649701,3463.385291,21.910092,15.20413,901
+1,encode,mid_block,"ImageVAEEncodingStage.vae.encoder.mid_block.resnets.0.conv1 in=[[1, 384, 1, 23, 160]]",1257.676343,3471.883742,153.430311,30.387649,2390
+1,encode,nonlinearity,,1271.288819,3471.914526,0.061472,0.0,21
+1,encode,norm_out,,1271.057715,3471.911134,0.495169,0.0,126
+1,encode,other,,1207.217201,3472.334783,2.903973,0.0,250
+1,decode,conv_in,"decoding_stage.vae.decoder.conv_in in=[[1, 16, 1, 23, 160]]",21122.425432,25609.873234,3.851656,0.475521,210
+1,decode,conv_out,"decoding_stage.vae.decoder.conv_out in=[[1, 96, 1, 184, 1280]]",21216.572104,25839.76456,156.598707,121.689417,231
+1,decode,mid_block,"decoding_stage.vae.decoder.mid_block.resnets.0.conv1 in=[[1, 384, 1, 23, 160]]",21124.306366,25618.939534,190.676696,68.895693,1657
+1,decode,norm_out,,21216.336871,25831.79644,9.590301,0.0,21
+1,decode,other,,21218.831982,25840.893236,21.947845,0.0,147
+1,decode,up_blocks.0,"decoding_stage.vae.decoder.up_blocks.0.resnets.0.conv1 in=[[1, 384, 1, 23, 160]]",21138.137574,25625.464578,135.330989,105.903643,1777
+1,decode,up_blocks.1,"decoding_stage.vae.decoder.up_blocks.1.resnets.0.conv_shortcut in=[[1, 192, 1, 46, 320]]",21146.197789,25665.939293,827.022908,662.712339,1861
+1,decode,up_blocks.2,"decoding_stage.vae.decoder.up_blocks.2.resnets.0.conv1 in=[[1, 192, 1, 92, 640]]",21169.579936,25747.747607,1640.417249,1378.178733,1657
+1,decode,up_blocks.3,"decoding_stage.vae.decoder.up_blocks.3.resnets.0.conv1 in=[[1, 96, 1, 184, 1280]]",21192.195489,25831.322455,1665.163629,1302.620141,1449
+2,encode,conv_in,"ImageVAEEncodingStage.vae.encoder.conv_in in=[[1, 3, 1, 184, 1280]]",1214.63568,3363.872624,25.514616,0.0,250
+2,encode,conv_out,"ImageVAEEncodingStage.vae.encoder.conv_out in=[[1, 384, 1, 23, 160]]",1271.084263,3472.257801,7.892717,4.482259,253
+2,encode,down_blocks.0,"ImageVAEEncodingStage.vae.encoder.down_blocks.0.conv1 in=[[1, 96, 1, 184, 1280]]",1215.808319,3387.803307,484.861384,237.606635,819
+2,encode,down_blocks.1,"ImageVAEEncodingStage.vae.encoder.down_blocks.1.conv1 in=[[1, 96, 1, 184, 1280]]",1222.883411,3411.728262,484.476519,237.558539,819
+2,encode,down_blocks.10,"ImageVAEEncodingStage.vae.encoder.down_blocks.10.conv1 in=[[1, 384, 1, 23, 160]]",1252.555332,3464.465717,23.962147,15.187477,901
+2,encode,down_blocks.2,,1229.971944,3414.76349,61.125343,11.080365,231
+2,encode,down_blocks.3,"ImageVAEEncodingStage.vae.encoder.down_blocks.3.conv_shortcut in=[[1, 96, 1, 92, 640]]",1230.736103,3429.678474,300.341862,180.800963,964
+2,encode,down_blocks.4,"ImageVAEEncodingStage.vae.encoder.down_blocks.4.conv1 in=[[1, 192, 1, 92, 640]]",1234.617697,3447.536303,360.881903,234.684618,819
+2,encode,down_blocks.5,"ImageVAEEncodingStage.vae.encoder.down_blocks.5.time_conv in=[[1, 192, 5, 46, 320]]",1239.508537,3449.632972,41.721847,13.193032,371
+2,encode,down_blocks.6,"ImageVAEEncodingStage.vae.encoder.down_blocks.6.conv_shortcut in=[[1, 192, 1, 46, 320]]",1239.917208,3454.924835,107.574298,82.602395,884
+2,encode,down_blocks.7,"ImageVAEEncodingStage.vae.encoder.down_blocks.7.conv1 in=[[1, 384, 1, 46, 320]]",1243.112563,3461.660633,137.41082,107.655707,779
+2,encode,down_blocks.8,"ImageVAEEncodingStage.vae.encoder.down_blocks.8.time_conv in=[[1, 384, 3, 23, 160]]",1247.50366,3462.29708,12.540428,1.167422,392
+2,encode,down_blocks.9,"ImageVAEEncodingStage.vae.encoder.down_blocks.9.conv1 in=[[1, 384, 1, 23, 160]]",1248.699178,3463.382038,22.676503,15.203936,901
+2,encode,mid_block,"ImageVAEEncodingStage.vae.encoder.mid_block.resnets.0.conv1 in=[[1, 384, 1, 23, 160]]",1257.091517,3471.886025,156.989799,30.380351,2390
+2,encode,nonlinearity,,1271.077671,3471.916489,0.062112,0.0,21
+2,encode,norm_out,,1271.049895,3471.913129,0.496,0.0,126
+2,encode,other,,1214.474337,3472.336648,3.065086,0.0,250
+2,decode,conv_in,"decoding_stage.vae.decoder.conv_in in=[[1, 16, 1, 22, 160]]",21122.623739,25609.733352,3.536063,0.451392,210
+2,decode,conv_out,"decoding_stage.vae.decoder.conv_out in=[[1, 96, 1, 176, 1280]]",21216.347993,25839.416958,162.852422,116.408832,231
+2,decode,mid_block,"decoding_stage.vae.decoder.mid_block.resnets.0.conv1 in=[[1, 384, 1, 22, 160]]",21125.350009,25618.83434,189.83903,60.884251,1699
+2,decode,norm_out,,21216.125785,25831.182273,9.155226,0.0,21
+2,decode,other,,21218.788792,25840.868285,28.41438,0.0,189
+2,decode,up_blocks.0,"decoding_stage.vae.decoder.up_blocks.0.resnets.0.conv1 in=[[1, 384, 1, 22, 160]]",21138.03064,25625.362849,132.806673,92.628776,1777
+2,decode,up_blocks.1,"decoding_stage.vae.decoder.up_blocks.1.resnets.0.conv_shortcut in=[[1, 192, 1, 44, 320]]",21146.602474,25665.661806,823.098691,602.129417,1861
+2,decode,up_blocks.2,"decoding_stage.vae.decoder.up_blocks.2.resnets.0.conv1 in=[[1, 192, 1, 88, 640]]",21169.458554,25747.3954,1638.542771,1313.438127,1657
+2,decode,up_blocks.3,"decoding_stage.vae.decoder.up_blocks.3.resnets.0.conv1 in=[[1, 96, 1, 176, 1280]]",21192.151658,25830.728802,1660.665995,1244.586008,1449
+3,encode,conv_in,"ImageVAEEncodingStage.vae.encoder.conv_in in=[[1, 3, 1, 184, 1280]]",1211.171643,3363.876622,29.094353,0.0,250
+3,encode,conv_out,"ImageVAEEncodingStage.vae.encoder.conv_out in=[[1, 384, 1, 23, 160]]",1271.258328,3472.242985,6.669077,4.470903,253
+3,encode,down_blocks.0,"ImageVAEEncodingStage.vae.encoder.down_blocks.0.conv1 in=[[1, 96, 1, 184, 1280]]",1215.464468,3387.746026,483.453893,237.569865,819
+3,encode,down_blocks.1,"ImageVAEEncodingStage.vae.encoder.down_blocks.1.conv1 in=[[1, 96, 1, 184, 1280]]",1222.859592,3411.682693,484.500002,237.543494,819
+3,encode,down_blocks.10,"ImageVAEEncodingStage.vae.encoder.down_blocks.10.conv1 in=[[1, 384, 1, 23, 160]]",1252.713527,3464.447381,21.769437,15.188166,901
+3,encode,down_blocks.2,,1229.938268,3414.713313,61.405026,11.084557,231
+3,encode,down_blocks.3,"ImageVAEEncodingStage.vae.encoder.down_blocks.3.conv_shortcut in=[[1, 96, 1, 92, 640]]",1230.726651,3429.62673,299.874627,180.758343,964
+3,encode,down_blocks.4,"ImageVAEEncodingStage.vae.encoder.down_blocks.4.conv1 in=[[1, 192, 1, 92, 640]]",1234.591412,3447.478799,360.860361,234.618095,819
+3,encode,down_blocks.5,"ImageVAEEncodingStage.vae.encoder.down_blocks.5.time_conv in=[[1, 192, 5, 46, 320]]",1239.481356,3449.593323,41.875553,13.214637,371
+3,encode,down_blocks.6,"ImageVAEEncodingStage.vae.encoder.down_blocks.6.conv_shortcut in=[[1, 192, 1, 46, 320]]",1239.914124,3454.890915,107.561046,82.563166,884
+3,encode,down_blocks.7,"ImageVAEEncodingStage.vae.encoder.down_blocks.7.conv1 in=[[1, 384, 1, 46, 320]]",1243.084391,3461.617625,136.916295,107.606262,779
+3,encode,down_blocks.8,"ImageVAEEncodingStage.vae.encoder.down_blocks.8.time_conv in=[[1, 384, 3, 23, 160]]",1247.18272,3462.27676,13.136043,1.154079,392
+3,encode,down_blocks.9,"ImageVAEEncodingStage.vae.encoder.down_blocks.9.conv1 in=[[1, 384, 1, 23, 160]]",1248.50227,3463.366582,22.09507,15.200844,901
+3,encode,mid_block,"ImageVAEEncodingStage.vae.encoder.mid_block.resnets.0.conv1 in=[[1, 384, 1, 23, 160]]",1257.204527,3471.867178,153.396496,30.374196,2390
+3,encode,nonlinearity,,1271.062969,3471.899658,0.06288,0.0,21
+3,encode,norm_out,,1271.034201,3471.896234,0.502144,0.0,126
+3,encode,other,,1210.985371,3472.335305,3.220858,0.0,250
+3,decode,conv_in,"decoding_stage.vae.decoder.conv_in in=[[1, 16, 1, 22, 160]]",21124.614973,25609.704894,1.545024,0.425952,168
+3,decode,conv_out,"decoding_stage.vae.decoder.conv_out in=[[1, 96, 1, 176, 1280]]",21216.134503,25838.742494,162.463851,116.414495,189
+3,decode,mid_block,"decoding_stage.vae.decoder.mid_block.resnets.0.conv1 in=[[1, 384, 1, 22, 160]]",21126.206109,25618.708194,186.64568,60.865521,1531
+3,decode,norm_out,,21215.910535,25830.526715,9.166278,0.0,21
+3,decode,other,,21218.542567,25840.840447,42.099627,0.0,189
+3,decode,up_blocks.0,"decoding_stage.vae.decoder.up_blocks.0.resnets.0.conv1 in=[[1, 384, 1, 22, 160]]",21137.937566,25625.195493,134.806433,92.556021,1547
+3,decode,up_blocks.1,"decoding_stage.vae.decoder.up_blocks.1.resnets.0.conv_shortcut in=[[1, 192, 1, 44, 320]]",21146.115423,25665.089557,814.485747,601.296377,1631
+3,decode,up_blocks.2,"decoding_stage.vae.decoder.up_blocks.2.resnets.0.conv1 in=[[1, 192, 1, 88, 640]]",21168.642562,25746.775416,1639.66801,1315.547319,1427
+3,decode,up_blocks.3,"decoding_stage.vae.decoder.up_blocks.3.resnets.0.conv1 in=[[1, 96, 1, 176, 1280]]",21191.9857,25830.073083,1660.559557,1246.35125,1197

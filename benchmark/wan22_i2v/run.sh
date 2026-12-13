@@ -5,7 +5,7 @@ if [[ ! -f .wan22-results ]]; then
     echo 'Use the wan22-i2v container from benchmark/wan22_i2v/setup.sh' >&2
     exit 1
 fi
-mode=${1:?choose layer, whole, resident, graph, tp2 or compile}
+mode=${1:?choose layer, t5-layer, transport, snapshot, leader, leader-bf16, leader-whole, whole, resident, graph, graph-t5, tp2 or compile}
 shift
 mkdir -p audit
 run=/exp/audit/$mode-$(date +%Y%m%dT%H%M%S)
@@ -16,6 +16,7 @@ exec >"$run/run.log" 2>&1
 trap 'echo $? >"$run/exit"' EXIT
 echo "$run" >"audit/$mode.latest"
 extra=()
+profiler=()
 case "$mode" in
  original-steps)
     exec_args=(--original --step-trace --final-latents)
@@ -26,10 +27,33 @@ case "$mode" in
      --guidance-scale 3.5 --guidance-scale-2 3.5 --disable-conditioning-cache "$@"
     exit 0 ;;
  fp8-steps) off=(--dit-layerwise-offload true); extra=(--step-trace --final-latents) ;;
- graph|graph-t5)
+ t5-layer)
+    off=(--dit-layerwise-offload true --layerwise-offload-components dit text_encoder)
+    ;;
+ transport)
+    off=(--dit-layerwise-offload true)
+    extra=(--component-residency text_encoder=snapshot-offload --text-encoder-precisions bf16 --wan-t5-fp32-on-device)
+    ;;
+ snapshot|leader|leader-bf16|leader-whole)
+    off=(--dit-layerwise-offload true)
+    if [[ "$mode" == leader-whole ]]; then
+      off=(--dit-layerwise-offload false --dit-cpu-offload true)
+    fi
+    extra=(--component-residency text_encoder=snapshot-offload)
+    if [[ "$mode" != snapshot ]]; then
+      extra+=(--encoder-parallel replicate --wan-rank0-text-encoder)
+    fi
+    if [[ "$mode" == leader-bf16 ]]; then
+      extra+=(--text-encoder-precisions bf16)
+    fi
+    ;;
+ graph|graph-t5|graph-whole)
     off=(--dit-layerwise-offload true)
     if [[ "$mode" == "graph-t5" ]]; then
       off+=(--layerwise-offload-components dit text_encoder)
+    fi
+    if [[ "$mode" == graph-whole ]]; then
+      off=(--dit-layerwise-offload false --dit-cpu-offload true --layerwise-offload-components text_encoder)
     fi
     extra=(--enable-breakable-cuda-graph true --bcg-text-buckets 512 --warmup-steps 4 --warmup-resolutions 1280x720 --warmup-num-frames 81
       --warmup-sampling-params '{"enable_sequence_shard":true,"guidance_scale":1.0,"guidance_scale_2":1.0,"num_inference_steps":4,"image_path":"/cases/images/i2v-07.png"}')
@@ -45,12 +69,17 @@ case "$mode" in
     ULYSSES=2
     extra=(--tp-size 2)
     ;;
+ profile)
+    off=(--dit-layerwise-offload true)
+    extra=(--enable-layerwise-nvtx-marker true)
+    profiler=(nsys profile --sample=none --cpuctxsw=none --trace=cuda,nvtx --output="$run/trace")
+    ;;
  layer) off=(--dit-layerwise-offload true) ;;
  whole) off=(--dit-layerwise-offload false --dit-cpu-offload true) ;;
  resident) off=(--dit-layerwise-offload false --dit-cpu-offload false) ;;
  *) exit 1 ;;
 esac
-python -u /sgl-workspace/sglang/benchmark/wan22_i2v/bench.py --run-dir "$run" \
+"${profiler[@]}" python -u /sgl-workspace/sglang/benchmark/wan22_i2v/bench.py --run-dir "$run" \
  --model-path /models/Wan2.2-I2V-A14B-Diffusers --num-gpus 4 --text-encoder-cpu-offload \
  --pin-cpu-memory "${off[@]}" --vae-tiling true --flow-shift 5 --boundary-ratio 0.9 \
  --scheduler-class-override WanStepDistillScheduler --ulysses-degree "${ULYSSES:-4}" --enable-cfg-parallel false \

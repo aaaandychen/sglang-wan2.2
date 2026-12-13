@@ -1,0 +1,24 @@
+Single layer • graph-probe-20261213T135208
+2.14.1+cu130 13.0 (2, 30, 7)
+GRAPH_RESULT {"attention": false, "replays": 12, "max_abs": 0.0, "peak_mib": 2031.146484375}
+GRAPH_RESULT {"attention": true, "replays": 12, "max_abs": 0.0, "peak_mib": 2033.45263671875}
+Full model • graph-20261213T080731
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 64.00 MiB. GPU 1 has a total capacity of 31.36 GiB of which 10.31 MiB is free. Process 5877 has 500.00 MiB memory in use. Including non-PyTorch memory, this process has 30.73 GiB memory in use. Of the allocated memory 28.63 GiB is allocated by PyTorch, with 11.41 GiB allocated in private pools (e.g., CUDA Graphs), and 544.32 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expanda
+Whole model with layerwise T5 and per-segment sync • graph-t5-20261213T135341
+[12-13 13:57:20] [Diffusion BCG] captured 81 segment(s), 6 tensor input(s) for signature (('encoder_attention_mask', ('
+[12-13 13:57:20] [Diffusion BCG] captured 81 segment(s), 6 tensor input(s) for signature (('encoder_attention_mask', ('
+[12-13 13:57:20] [Diffusion BCG] captured 81 segment(s), 6 tensor input(s) for signature (('encoder_attention_mask', ('
+[12-13 13:57:20] [Diffusion BCG] captured 81 segment(s), 6 tensor input(s) for signature (('encoder_attention_mask', ('
+[12-13 13:57:38] [Diffusion BCG] captured 81 segment(s), 6 tensor input(s) for signature (('encoder_attention_mask', ('
+[12-13 13:57:38] [Diffusion BCG] captured 81 segment(s), 6 tensor input(s) for signature (('encoder_attention_mask', ('
+[12-13 13:57:38] [Diffusion BCG] captured 81 segment(s), 6 tensor input(s) for signature (('encoder_attention_mask', ('
+[12-13 13:57:38] [Diffusion BCG] captured 81 segment(s), 6 tensor input(s) for signature (('encoder_attention_mask', ('
+  0%|          | 0/4 [00:00<?, ?it/s]WAN_BCG_FAIL 0 graph CUDA error: an illegal memory access was encountered
+WAN_BCG_FAIL 0 graph CUDA error: an illegal memory access was encountered
+WAN_BCG_FAIL 0 graph CUDA error: an illegal memory access was encountered
+WAN_BCG_FAIL 0 graph CUDA error: an illegal memory access was encountered
+  File "/sgl-workspace/sglang/python/sglang/srt/model_executor/runner_backend_utils/breakable_cuda_graph/breakable_cuda_graph.py", line 397, in replay
+    get_device_module().synchronize()
+  File "/opt/sglang/lib/python3.12/site-packages/torch/cuda/__init__.py", line 1281, in synchronize
+    return torch._C._cuda_synchronize()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

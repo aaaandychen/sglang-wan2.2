@@ -37,6 +37,9 @@ from typing import Any, ClassVar
 import torch
 import torch.nn as nn
 
+from sglang.multimodal_gen.runtime.breakable_cuda_graph.capture_refs import (
+    capture_refs_scope,
+)
 from sglang.multimodal_gen.runtime.breakable_cuda_graph.replay_token import (
     replay_token_scope,
 )
@@ -578,7 +581,7 @@ class BaseBreakableCudaGraphRunner:
         with capture_layerwise_offload(
             self.transformer, self._capture_stream
         ) as offload_keepalive:
-            with self._tp_graph_capture():
+            with self._tp_graph_capture(), capture_refs_scope(offload_keepalive):
                 with enable_breakable_cuda_graph():
                     with BreakableCUDAGraphCapture(
                         cuda_graph=graph, pool=self._pool, stream=self._capture_stream

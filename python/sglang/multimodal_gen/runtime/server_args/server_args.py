@@ -387,6 +387,8 @@ class ServerArgs(DisaggServerArgsMixin):
     # (see --encoder-parallel); fold shards the weights at load time, so it is
     # mutually exclusive with dp/replicate for the lifetime of the model
     encoder_parallel: str = "auto"
+    wan_rank0_text_encoder: bool = False
+    wan_t5_fp32_on_device: bool = False
 
     hsdp_replicate_dim: int = 1
     hsdp_shard_dim: Optional[int] = None
@@ -2543,6 +2545,18 @@ class ServerArgs(DisaggServerArgsMixin):
             type=int,
             default=ServerArgs.ring_degree,
             help="Ring sequence parallel degree. Used in attention layer.",
+        )
+        parser.add_argument(
+            "--wan-t5-fp32-on-device",
+            action="store_true",
+            help="Keep BF16 Wan I2V T5 snapshots on CPU and run the encoder in FP32. "
+            "Use with --text-encoder-precisions bf16 and text_encoder=snapshot-offload.",
+        )
+        parser.add_argument(
+            "--wan-rank0-text-encoder",
+            action="store_true",
+            help="Encode Wan2.2 I2V prompts once per replica, then broadcast conditioning. "
+            "Requires replicated T5, TP=CFG=1 and disabled conditioning cache.",
         )
         parser.add_argument(
             "--encoder-parallel",

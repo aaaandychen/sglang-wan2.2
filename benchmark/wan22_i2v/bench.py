@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 
@@ -79,10 +80,15 @@ def main():
             "disable_conditioning_cache",
             "tp_size",
             "ulysses_degree",
+            "component_residency",
+            "encoder_parallel",
+            "wan_rank0_text_encoder",
+            "wan_t5_fp32_on_device",
             "component_quantizations",
             "component_attention_backend_roles",
         )
     }
+    cfg["text_encoder_precisions"] = server.pipeline_config.text_encoder_precisions
     cfg["scheduler"] = server.pipeline_config.scheduler_class_override
     cfg["cfg_parallel_degree"] = server.cfg_parallel_degree
     cfg["step_trace"] = opts.step_trace
@@ -126,9 +132,15 @@ def main():
                 return_trajectory_latents=(not opts.final_latents and (warmup or opts.save_latents)),
             )
             print("BEGIN", name, flush=True)
-            start = time.perf_counter()
-            result = generator.generate(sampling_params_kwargs=request)
-            elapsed = time.perf_counter() - start
+            marker = "wan_warmup" if warmup else "wan_request"
+            with (
+                torch.cuda.nvtx.range(f"{marker}/{name}")
+                if server.enable_layerwise_nvtx_marker
+                else nullcontext()
+            ):
+                start = time.perf_counter()
+                result = generator.generate(sampling_params_kwargs=request)
+                elapsed = time.perf_counter() - start
             durations.append(elapsed)
             if result is None:
                 raise RuntimeError(f"Request failed: {name}")
