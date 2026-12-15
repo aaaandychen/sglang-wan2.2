@@ -1,0 +1,10 @@
+--- a/kernel.py
++++ b/kernel.py
+@@ -596,1 +595,0 @@
+-                _accumulate_o_block_fp8(tOrO, tOrO_block)
+@@ -614,1 +613,4 @@
+-            n_tile_idx = next_n_tile_idx
++            # Launch the next transfer before promoting the current PV fragment.
++            if take:
++                _accumulate_o_block_fp8(tOrO, tOrO_block)
++            n_tile_idx = next_n_tile_idx

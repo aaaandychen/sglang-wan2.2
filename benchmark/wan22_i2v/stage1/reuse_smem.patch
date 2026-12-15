@@ -1,0 +1,33 @@
+--- a/kernel.py
++++ b/kernel.py
+@@ -270,3 +270,5 @@
+-        sK = shared_storage.K_smem.get_tensor(
+-            K_smem_layout.outer, swizzle=K_smem_layout.inner
+-        )
++        sK = cute.make_tensor(
++            cute.recast_ptr(shared_storage.Q_smem.data_ptr() + cute.cosize(Q_smem_layout),
++                            swizzle_=K_smem_layout.inner, dtype=self.K_dtype),
++            K_smem_layout.outer,
++        )
+@@ -629,4 +631,5 @@
+-        # Use a separate shared-memory buffer for the BF16 output tile.
+-        sO = shared_storage.O_smem.get_tensor(
+-            O_smem_layout.outer, swizzle=O_smem_layout.inner
+-        )
++        # All K/V reads are complete. Reuse Q+K's 16 KiB for the BF16 epilogue.
++        cute.arch.sync_threads()
++        sO = shared_storage.Q_smem.get_tensor(
++            O_smem_layout.outer, swizzle=O_smem_layout.inner, dtype=self.O_dtype
++        )
+@@ -798,5 +801,1 @@
+-                cute.struct.MemRange[self.Q_dtype, cute.cosize(self.Q_smem_layout)],
+-                128,
+-            ]
+-            K_smem: cute.struct.Align[
+-                cute.struct.MemRange[self.K_dtype, cute.cosize(self.K_smem_layout)],
++                cute.struct.MemRange[self.Q_dtype, cute.cosize(self.Q_smem_layout) + cute.cosize(self.K_smem_layout)],
+@@ -809,4 +807,0 @@
+-            O_smem: cute.struct.Align[
+-                cute.struct.MemRange[self.O_dtype, cute.cosize(self.O_smem_layout)],
+-                128,
+-            ]

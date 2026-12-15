@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wan2.2 I2V · 同帧对照</title>
+<style>
+*{box-sizing:border-box}body{background:#11161c;color:#ebf0f4;font:15px/1.55 system-ui;margin:4vw auto;width:94%;max-width:1810px}
+small,p{color:#a8b8c9}h1{font-size:22px;margin:4px 0 22px}button,select{font:inherit;border:1px solid #495767;color:inherit;background:#202b37;border-radius:6px;padding:.42rem .85rem;cursor:pointer}
+button:hover,button:focus{border-color:#6cdecc}#play{color:#101a24;background:#78dfc6;font-weight:bold}
+main{display:grid;gap:14px;grid-template-columns:repeat(3,minmax(0,1fr));margin:24px 0}
+article{background:#1c252e;border-radius:9px;overflow:hidden}header,footer{padding:12px 15px}header{display:flex;justify-content:space-between;align-items:center}strong{color:#78dfc6;font-weight:550}video{display:block;width:100%;background:black;aspect-ratio:16/9}footer{font-variant-numeric:tabular-nums;font-size:13px;color:#ccdae6}
+nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}input{flex:1;min-width:150px;accent-color:#78dfc6}output{font-variant-numeric:tabular-nums;min-width:9em}#prompt{min-height:2em}#message{color:#ffa87d}#help{font-size:13px} @media(max-width:850px){main{grid-template-columns:1fr}}
+</style>
+<small>WAN2.2 I2V &nbsp; / &nbsp; 1280 × 720 &nbsp; / &nbsp; 81 帧 &nbsp; / &nbsp; SEED 42</small>
+<h1>四步蒸馏的同帧对照</h1>
+<nav><select id="pick" aria-label="用例"></select><button id="prev">上一条</button><button id="next">下一条</button></nav>
+<p id="prompt"></p><main></main>
+<nav>
+<button id="play">同步播放</button><button id="left">−1 帧</button><button id="right">+1 帧</button>
+<input type="range" id="pos" min="0" max="80" step="1" value="0" aria-label="帧序号"><output></output>
+</nav>
+<p id="help">三组共用同一输入，第一步都走稠密 FP8。百分比表示后三步的 K 块保留率。右上角为两轮平均端到端耗时，帧编号从 0 开始。暂停后可用方向键逐帧对照。</p>
+<p id="message" role="status"></p>
+<script>
+const data=__DATA__, labels=['稠密 FP8','原布局 · 50%','3D Tile · 45%']
+const el=s=>document.querySelector(s), pick=el('#pick'), play=el('#play'), pos=el('#pos')
+const titles=['室内','云层','绿发人像','微笑','企鹅','行人','赛车','浪花','商场','鱼群']
+data.forEach((d,i)=>pick.add(new Option(d.id+'　'+titles[i],i)))
+const cards=labels.map(label=>{
+ const card=document.createElement('article')
+ card.innerHTML='<header><b>'+label+'</b><strong></strong></header><video muted playsinline preload="auto"></video><footer></footer>'
+ el('main').append(card)
+ return card
+})
+const vs=cards.map(card=>card.querySelector('video'))
+let running=false,animation=0,epoch=0
+function show(frame){pos.value=frame;el('output').textContent='帧 '+frame+' / 80　'+(frame/16).toFixed(2)+' s'}
+function stop(){epoch++;running=false;cancelAnimationFrame(animation);vs.forEach(v=>v.pause());play.textContent='同步播放'}
+function seek(f){
+ stop()
+ const frame=Math.min(80,Math.max(0,f))
+ vs.forEach(v=>{v.currentTime=(frame+.1)/16})
+ show(frame)
+}
+function loadCase(i){
+ stop();pick.selectedIndex=(i+data.length)%data.length
+ const d=data[pick.selectedIndex]
+ el('#prompt').textContent=d.prompt;show(0);el('#message').textContent=''
+ d.runs.forEach((r,j)=>{
+  const card=cards[j],v=vs[j]
+  v.src=r.path
+  card.querySelector('strong').textContent=r.time.toFixed(2)+' s'
+  card.querySelector('footer').textContent=j?'PSNR '+r.psnr_db.toFixed(2)+' dB　SSIM '+r.ssim_y.toFixed(3)+'　LPIPS '+r.lpips.toFixed(3):'参考视频　16 fps'
+ })
+}
+function tick(){
+ if(!running)return
+ const t=vs[0].currentTime
+ if(vs[0].ended){seek(80);return}
+ show(Math.min(80,Math.floor(t*16)))
+ for(const v of vs.slice(1))if(Math.abs(v.currentTime-t)>.085&&!v.seeking)v.currentTime=t
+ animation=requestAnimationFrame(tick)
+}
+play.onclick=async()=>{
+ if(running){seek(+pos.value);return}
+ if(+pos.value===80)seek(0)
+ const token=++epoch
+ running=true;play.textContent='暂停'
+ try{await Promise.all(vs.map(v=>v.play()));if(token===epoch)tick()}
+ catch(e){if(token===epoch){stop();el('#message').textContent='请确认 media 目录与本页面在同一目录，并使用支持 H.264 的浏览器。'}}
+}
+pos.oninput=()=>seek(+pos.value)
+el('#left').onclick=()=>seek(+pos.value-1)
+el('#right').onclick=()=>seek(+pos.value+1)
+el('#prev').onclick=()=>loadCase(pick.selectedIndex-1)
+el('#next').onclick=()=>loadCase(pick.selectedIndex+1)
+pick.onchange=()=>loadCase(pick.selectedIndex)
+document.onkeydown=e=>{
+ if(e.target===pick||e.target===pos)return
+ if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();seek(+pos.value+(e.key==='ArrowLeft'?-1:1))}
+}
+loadCase(0)
+</script></html>

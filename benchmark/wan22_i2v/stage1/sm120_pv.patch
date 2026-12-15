@@ -1,0 +1,253 @@
+--- a/kernel.py
++++ b/kernel.py
+@@ -37,6 +37,6 @@
+ 
+-from . import layout_utils
+-from . import kernel_utils
+-from .batched_static_scheduler import BatchedStaticSchedulerMixin
+-from .flash_fwd_sm120 import mask as _mask_fp8
++from flashinfer.cute_dsl.sparse.sm120_blk64 import layout_utils
++from flashinfer.cute_dsl.sparse.sm120_blk64 import kernel_utils
++from flashinfer.cute_dsl.sparse.sm120_blk64.batched_static_scheduler import BatchedStaticSchedulerMixin
++from flashinfer.cute_dsl.sparse.sm120_blk64.flash_fwd_sm120 import mask as _mask_fp8
+ 
+@@ -103,2 +103,3 @@
+         block_sizes_mode: int = 0,
++        record_pv: bool = False,
+     ):
+@@ -151,2 +152,3 @@
+         self.block_sizes_mode = block_sizes_mode
++        self.record_pv = record_pv
+ 
+@@ -178,2 +180,5 @@
+         blocksparse_varblk: cute.Tensor,
++        pv_threshold: cutlass.Float32,
++        pv_prefix: cutlass.Int32,
++        pv_counts: cute.Tensor,
+         tiled_mma_qk: cute.TiledMma,
+@@ -482,2 +487,6 @@
+ 
++        # The FP8 rescale anchor can lag the true maximum. Keep them separate.
++        running = cute.make_rmem_tensor_like(max_m, cutlass.Float32)
++        running.store(cute.full_like(running, float("-inf"), cutlass.Float32))
++        pv_done = cutlass.Int32(0)
+         n_tile_idx = cutlass.Int32(0)
+@@ -535,33 +544,57 @@
+                 _mask_fp8(tSrS, tScS, varblk)
+-            row_scale = _online_softmax_fp8(
+-                tSrS,
+-                max_m,
+-                sum_m,
+-                q_softmax_scale_log2e_m,
+-                self.softmax_p_scale_log2,
+-                self.softmax_rescale_threshold,
+-                k_scale,
+-            )
+-
+-            # Compute P @ V.
+-            _rescale_o_for_next_acc_fp8(tOrO, row_scale)
+-            tOrP = _make_acc_into_fp8_op(
+-                tSrS,
+-                tiled_mma_pv.tv_layout_A,
+-                self.V_dtype,
+-            )
+-
+-            V_wait_status = V_pipeline.consumer_try_wait(V_consumer_state)
+-            V_pipeline.consumer_wait(V_consumer_state, V_wait_status)
+-
+-            tOrO_block.fill(0.0)
+-            _gemm_rs_fp8(
+-                tiled_mma_pv,
+-                tOrO_block,
+-                tOrP,
+-                tOrV,
+-                tOsV_copy[None, None, None, 0],
+-                smem_tiled_copy_V,
+-            )
+-            _accumulate_o_block_fp8(tOrO, tOrO_block)
++            # Four warps cover independent groups of 16 queries. Evaluate the
++            # largest log2 gap in the warp, before merging with the online max.
++            scores = layout_utils.reshape_acc_to_mn(tSrS)
++            partial = cute.make_rmem_tensor_like(max_m, cutlass.Float32)
++            gap = -cutlass.Float32.inf
++            for m in cutlass.range_constexpr(cute.size(running)):
++                local = scores[m, 0]
++                for n in cutlass.range_constexpr(1, cute.size(scores, mode=[1])):
++                    local = cute.arch.fmax(local, scores[m, n])
++                # One vote over lane-local peaks replaces a second warp-wide reduction.
++                partial[m] = local * (k_scale * q_softmax_scale_log2e_m[m])
++                gap = cute.arch.fmax(gap, partial[m] - running[m])
++            take = cute.arch.vote_any_sync(gap > -pv_threshold) | (n_tile_idx < pv_prefix) | (load_count == 0)
++            # All warps must participate in the single-stage V pipeline,
++            # even if a warp skips normalization and the entire FP8 PV MMA.
++            if take:
++                if cutlass.const_expr(self.record_pv):
++                    pv_done += 1
++                for m in cutlass.range_constexpr(cute.size(running)):
++                    peak = cute.arch.warp_reduction_max(partial[m], threads_in_group=4)
++                    running[m] = cute.arch.fmax(running[m], peak)
++                row_scale = _online_softmax_fp8(
++                    tSrS,
++                    max_m,
++                    running,
++                    sum_m,
++                    q_softmax_scale_log2e_m,
++                    self.softmax_p_scale_log2,
++                    self.softmax_rescale_threshold,
++                    k_scale,
++                )
++
++                # Compute P @ V.
++                _rescale_o_for_next_acc_fp8(tOrO, row_scale)
++                tOrP = _make_acc_into_fp8_op(
++                    tSrS,
++                    tiled_mma_pv.tv_layout_A,
++                    self.V_dtype,
++                )
++                V_wait_status = V_pipeline.consumer_try_wait(V_consumer_state)
++                V_pipeline.consumer_wait(V_consumer_state, V_wait_status)
++
++                tOrO_block.fill(0.0)
++                _gemm_rs_fp8(
++                    tiled_mma_pv,
++                    tOrO_block,
++                    tOrP,
++                    tOrV,
++                    tOsV_copy[None, None, None, 0],
++                    smem_tiled_copy_V,
++                )
++                _accumulate_o_block_fp8(tOrO, tOrO_block)
++            else:
++                V_wait_status = V_pipeline.consumer_try_wait(V_consumer_state)
++                V_pipeline.consumer_wait(V_consumer_state, V_wait_status)
+             V_pipeline.consumer_release(V_consumer_state)
+@@ -582,2 +615,5 @@
+ 
++        if cutlass.const_expr(self.record_pv):
++            if lane_idx == 0:
++                pv_counts[warp_idx, work_desc.qo_tile_idx, work_desc.qo_head_idx, work_desc.batch_idx] = pv_done
+         final_ratio = _finalize_softmax_sage(sum_m)
+@@ -636,2 +672,5 @@
+         blocksparse_varblk: cute.Tensor,
++        pv_threshold: cutlass.Float32,
++        pv_prefix: cutlass.Int32,
++        pv_counts: cute.Tensor,
+         softmax_scale: cutlass.Float32,
+@@ -829,2 +868,5 @@
+             blocksparse_varblk,
++            pv_threshold,
++            pv_prefix,
++            pv_counts,
+             tiled_mma_qk,
+@@ -989,2 +1031,3 @@
+     row_max: cute.Tensor,
++    running: cute.Tensor,
+     row_sum: cute.Tensor,
+@@ -1000,20 +1043,4 @@
+         score_scale_log2e = k_scale * softmax_scale_log2e_m[m]
+-        row_max_local = row_max[m]
+-        # Keep row_max in the final exp2 domain. Sage has one positive K scale
+-        # per K64 tile, so the unscaled scores can be reduced before scaling.
+-        group_max = tSrS_mn[m, 0]
+-        for n in cutlass.range_constexpr(
+-            1,
+-            cute.size(tSrS_mn, mode=[1]),
+-        ):
+-            group_max = cute.arch.fmax(group_max, tSrS_mn[m, n])
+-        row_max_local = cute.arch.fmax(
+-            row_max_local,
+-            group_max * score_scale_log2e,
+-        )
+-        row_max_cur = cute.arch.warp_reduction_max(
+-            row_max_local,
+-            threads_in_group=4,
+-        )
+-
++        # Reuse the exact row maxima reduced by the warp gate.
++        row_max_cur = running[m]
+         row_max_prev = row_max[m]
+--- a/api.py
++++ b/api.py
+@@ -28,5 +28,5 @@
+ 
+-from .bsa_utils.cache_utils import get_jit_cache
+-from .bsa_utils.testing import is_fake_mode
+-from .bsa_utils.cute_tensor_utils import to_cute_tensor
++from flashinfer.cute_dsl.sparse.bsa_utils.cache_utils import get_jit_cache
++from flashinfer.cute_dsl.sparse.bsa_utils.testing import is_fake_mode
++from flashinfer.cute_dsl.sparse.bsa_utils.cute_tensor_utils import to_cute_tensor
+ 
+@@ -146,3 +146,2 @@
+ 
+-@flashinfer_api
+ def bsa_attn_sm120_blk64_fwd(
+@@ -178,3 +177,3 @@
+     """
+-    from .sm120_blk64.flash_fwd_sm120 import BlockSparseAttnForwardSm120Blk64  # noqa: PLC0415
++    from flashinfer.cute_dsl.sparse.sm120_blk64.flash_fwd_sm120 import BlockSparseAttnForwardSm120Blk64  # noqa: PLC0415
+ 
+@@ -358,7 +357,6 @@
+ # rule, kept under this name for the SM120 tests.
+-_sm120_sage_compile_cache = get_jit_cache("bsa_fwd_sm120_sage")
+-
+-
+-@flashinfer_api
+-def bsa_attn_sm120_blk64_sage_fwd(
++_sm120_sage_compile_cache = {}  # Process-local, independent of stock FlashInfer.
++
++
++def pv_attention(
+     q_int8: torch.Tensor,
+@@ -379,3 +377,6 @@
+     contiguous_block_indices: bool = False,
+-    backend: str = "cake",
++    backend: str = "cute_dsl",
++    pv_threshold: float,
++    pv_prefix: int = 0,
++    pv_counts: Optional[torch.Tensor] = None,
+ ) -> torch.Tensor:
+@@ -482,2 +483,6 @@
+     """
++    if not math.isfinite(pv_threshold) or pv_threshold <= 0:
++        raise ValueError("pv_threshold must be finite and positive")
++    if backend != "cute_dsl":
++        raise ValueError("PV pruning requires cute_dsl")
+     if backend == "cake":
+@@ -508,3 +513,3 @@
+ 
+-    from .sm120_blk64.flash_fwd_sm120_sage import (  # noqa: PLC0415
++    from .kernel import (  # noqa: PLC0415
+         BlockSparseAttnForwardSageSm120Blk64,
+@@ -681,3 +686,13 @@
+ 
+-    fwd_kernel = BlockSparseAttnForwardSageSm120Blk64(
++    record_pv = pv_counts is not None
++    count_t = q2k_t
++    if record_pv:
++        if (pv_counts.shape != (batch, num_heads, num_q_blocks, 4)
++            or pv_counts.dtype != torch.int32 or pv_counts.device != q_int8.device
++            or not pv_counts.is_contiguous()):
++            raise ValueError("pv_counts must be contiguous int32 [B,H,Qblocks,4] on query device")
++        count_t = pv_counts.permute(3,2,1,0)
++    count_cute = to_cute_tensor(count_t, assumed_align=None, leading_dim=0, enable_tvm_ffi=False)
++    fwd_kernel = BlockSparseAttnForwardSageSm120Blk64(
++        record_pv=record_pv,
+         gqa_ratio=1,
+@@ -693,3 +708,5 @@
+     compile_key = (
+-        "sm120_blk64_sage_fwd",
++        "sm120_blk64_sage_pv_fwd",
++        record_pv,
++        count_t.stride(),
+         int(arch),
+@@ -723,2 +740,5 @@
+         block_sizes_cute,
++        cutlass.Float32(pv_threshold),
++        cutlass.Int32(pv_prefix),
++        count_cute,
+         cutlass.Float32(softmax_scale),
+@@ -731,3 +751,3 @@
+     if not is_fake_mode():
+-        with torch.cuda.nvtx.range("bsa_attn_sm120_blk64_sage_fwd_kernel"):
++        with torch.cuda.nvtx.range("wan_sm120_sage_pv_fwd_kernel"):
+             _sm120_sage_compile_cache[compile_key](*args)

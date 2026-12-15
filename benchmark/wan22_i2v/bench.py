@@ -9,7 +9,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 
-def main():
+def main(*, expected_self_backend="fp8_fa_sm120"):
     ap = argparse.ArgumentParser()
     ap.add_argument("--original", action="store_true")
     ap.add_argument("--step-trace", action="store_true")
@@ -97,7 +97,10 @@ def main():
         assert not cfg["scheduler"] and not cfg["component_quantizations"]
         assert server.cfg_parallel_degree == 2 and server.ulysses_degree == 2
     else:
-        assert cfg["component_attention_backend_roles"]["transformer"]["self"] == "fp8_fa_sm120"
+        assert (
+            cfg["component_attention_backend_roles"]["transformer"]["self"]
+            == expected_self_backend
+        )
         assert cfg["scheduler"] == "WanStepDistillScheduler"
     print("EFFECTIVE", cfg, flush=True)
     (out / "config.json").write_text(

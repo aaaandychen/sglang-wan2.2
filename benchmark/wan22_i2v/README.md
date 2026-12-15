@@ -1,5 +1,11 @@
 **Wan2.2 I2V A14B 四步稠密基线**
 
+[阶段一结论](reports/stage1/closeout.md) 汇总四卡双轮回归、画质取舍、PV 二次剪枝和 3D Tile 的联合实测。
+
+[PV 二次剪枝评测](reports/stage1/pv.md) 对照相同选块预算下的主核、四卡耗时与视频误差。进入阶段二的 Linear 激活量化融合前，先对 Wan 的真实 GEMM 尺寸实测 FP8 和 NVFP4，确认精度及 scale 布局再定融合接口。
+
+[四步稀疏 Attention 评测](reports/stage1/stage1.md) 包含 10 条 I2V 样本的双轮计时、视频对照、单层误差、四卡通信分析和复现命令。
+
 [四卡性能报告与复测数据](reports/stage0/stage0.md) · 推荐使用 `t5-layer`，保留 `layer` 作为原始对照。10 个固定样本平均耗时从 26.42 秒降至 25.57 秒，输出 MP4 逐字节一致。报告包含逐样本计时、显存口径、精度对照和复跑命令。
 
 在 kevin2 的 `/workspace/sglang-wan2.2` 下执行。首次运行用 `setup.sh` 创建容器，之后复用 `wan22-i2v`。容器只使用物理 GPU 0–3。旧容器 `wan22-stage02` 的挂载已不适用于本脚本。

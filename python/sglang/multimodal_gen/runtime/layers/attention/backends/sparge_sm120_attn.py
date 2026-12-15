@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Opt-in MeanSim routing on SM120 with dense FP8 rollback by step and layer."""
+
+from __future__ import annotations
+
+import math
+
+import msgspec
+import torch
+from sglang.multimodal_gen.runtime.layers.attention.backends import sparge_sm120_router
+from sglang.multimodal_gen.runtime.layers.attention.backends.attention_backend import (
+    AttentionBackend,
+)
+from sglang.multimodal_gen.runtime.layers.attention.backends.fp8_fa_sm120_attn import (
+    FP8FlashAttentionSM120Impl,
+)
+from sglang.multimodal_gen.runtime.layers.attention.backends.subblock_sparse_attn import (
+    _cached_block_sizes,
+    _dit_layer_index,
+    _load_sm120_sage_ops,
+    _sm120_sage_fp8_sparse_attention,
+)
+from sglang.multimodal_gen.runtime.managers.forward_context import get_forward_context
+from sglang.multimodal_gen.runtime.platforms import AttentionBackendEnum
+from sglang.multimodal_gen.runtime.utils.logging_utils import init_logger
+
+logger = init_logger(__name__)
+
+
+class SpargeSM120Backend(AttentionBackend):
+    @staticmethod
+    def get_supported_head_sizes():
+        return [128]
+
+    @staticmethod
+    def get_enum():
+        return AttentionBackendEnum.SPARGE_SM120
+
+    @classmethod
+    def supports_packed_varlen(cls) -> bool:
+        return False
+
+    @staticmethod
+    def get_impl_cls():
+        return SpargeSM120Impl
+
+
+class MeanSimSchedule(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    # A 1.0 budget dispatches to the same FP8 dense operator as the baseline.
+    # Read by WanTransformer3DModel once, before sequence sharding.
+    wan_tile: str = "raster"
+    wan_tile_start_step: int = 0
+    keep: float = 0.5
+    step_keep: tuple[float, ...] = ()
+    dense_layers: tuple[int, ...] = ()
+    prefix_tokens: int = 0
+    sim_threshold: float = -0.1
+    # Gap in base-2 logits. None keeps the upstream SM120 kernel untouched.
+    pv_threshold: float | None = None
+
+    # One row per denoising step. Empty rows inherit the step defaults.
+    layer_keep: tuple[tuple[float, ...], ...] = ()
+    layer_pv_threshold: tuple[tuple[float | None, ...], ...] = ()
+
+    def __post_init__(self):
+        tables = (self.layer_keep, self.layer_pv_threshold)
+        steps = {len(t) for t in (*tables, self.step_keep) if t}
+        widths = {len(row) for t in tables for row in t if row}
+        if len(steps) > 1 or len(widths) > 1:
+            raise ValueError(
+                "Expected matching step and layer counts for scheduling tables"
+            )
+        if any(not (0 < x <= 1) for row in self.layer_keep for x in row):
+            raise ValueError("layer_keep must be in (0,1]")
+        if any(
+            x is not None and (not math.isfinite(x) or x <= 0)
+            for row in self.layer_pv_threshold
+            for x in row
+        ):
+            raise ValueError("layer_pv_threshold must be null or finite and positive")
+        if self.pv_threshold is not None and (
+            not math.isfinite(self.pv_threshold) or self.pv_threshold <= 0
+        ):
+            raise ValueError("pv_threshold must be finite and positive")
+        if self.wan_tile_start_step < 0:
+            raise ValueError("wan_tile_start_step must be nonnegative")
+        if self.wan_tile not in ("raster", "spatial", "volume"):
+            raise ValueError("Invalid Wan token layout")
+        if self.wan_tile != "raster" and self.prefix_tokens:
+            raise ValueError("Tile layout cannot be combined with prefix protection")
+        if not all(0 < p <= 1 for p in (self.keep, *self.step_keep)):
+            raise ValueError("keep fractions must lie in (0,1]")
+        if self.prefix_tokens < 0 or any(i < 0 for i in self.dense_layers):
+            raise ValueError("Layer and token indices must be non-negative")
+        if not -1 <= self.sim_threshold <= 1:
+            raise ValueError("sim_threshold must be in [-1,1]")
+
+    @staticmethod
+    def _row(table, step, layer):
+        if not table:
+            return ()
+        if not 0 <= step < len(table):
+            raise ValueError("Missing schedule for current denoising step")
+        row = table[step]
+        if row and not 0 <= layer < len(row):
+            raise ValueError("Missing schedule for current transformer layer")
+        return row
+
+    def threshold(self, step: int, layer: int) -> float | None:
+        row = self._row(self.layer_pv_threshold, step, layer)
+        return row[layer] if row else self.pv_threshold
+
+    def budget(self, step: int, layer: int) -> float:
+        if layer in self.dense_layers:
+            return 1.0
+        row = self._row(self.layer_keep, step, layer)
+        if row:
+            return row[layer]
+        if self.step_keep:
+            if not 0 <= step < len(self.step_keep):
+                raise ValueError("Provide one step_keep fraction per denoising step")
+            return self.step_keep[step]
+        return self.keep
+
+
+def _pv_kernel():
+    try:
+        from wan_pv_sm120.api import pv_attention
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"wan_pv_sm120", "wan_pv_sm120.api"}:
+            raise
+        raise RuntimeError(
+            "pv_threshold requires the optional FlashInfer extension. "
+            "Run benchmark/wan22_i2v/stage1/build_pv.py and add its output root to PYTHONPATH."
+        ) from exc
+    return pv_attention
+
+
+class SpargeSM120Impl(FP8FlashAttentionSM120Impl):
+    def __init__(self, *, prefix: str, **kwargs):
+        from sglang.multimodal_gen.runtime.server_args import get_global_server_args
+
+        super().__init__(prefix=prefix, **kwargs)
+        self.layer = _dit_layer_index(prefix)
+        if self.layer is None or self.causal or self.head_size != 128:
+            raise ValueError(
+                f"Expected non-causal DiT self-attention D=128, got {prefix}"
+            )
+        self.schedule = msgspec.convert(
+            dict(get_global_server_args().attention_backend_config or {}),
+            type=MeanSimSchedule,
+        )
+
+        if self.schedule.pv_threshold is not None or any(
+            x is not None for row in self.schedule.layer_pv_threshold for x in row
+        ):
+            _pv_kernel()
+
+    def _run_pv(self, query, key, value, plan, *, threshold, counts=None):
+        quantize, _ = _load_sm120_sage_ops()
+        qkv = (x.transpose(1, 2).contiguous() for x in (query, key, value))
+        out = _pv_kernel()(
+            *quantize(*qkv),
+            plan.index,
+            plan.capacity,
+            block_sizes=_cached_block_sizes(key.shape[1], key.device),
+            q2k_block_nums=plan.counts,
+            softmax_scale=self.softmax_scale,
+            pv_threshold=threshold,
+            pv_prefix=math.ceil(self.schedule.prefix_tokens / 64),
+            pv_counts=counts,
+        )
+        return out.transpose(1, 2).contiguous()
+
+    def forward(self, query, key, value, attn_metadata):
+        if (
+            query.ndim != 4
+            or query.shape[0] != 1
+            or any(
+                x.shape != query.shape or x.dtype != torch.bfloat16
+                for x in (query, key, value)
+            )
+        ):
+            raise ValueError("sparge_sm120 expects BF16 self-attention [1,S,H,128]")
+        step = get_forward_context().current_timestep
+        keep = self.schedule.budget(step, self.layer)
+        if keep == 1.0:
+            return self._run(query[0], key[0], value[0]).unsqueeze(0)
+        plan = sparge_sm120_router.route(
+            query,
+            key,
+            keep,
+            prefix_tokens=self.schedule.prefix_tokens,
+            threshold=self.schedule.sim_threshold,
+        )
+        threshold = self.schedule.threshold(step, self.layer)
+        if threshold is not None:
+            logger.info_once("MeanSim SM120 warp PV pruning active")
+            return self._run_pv(query, key, value, plan, threshold=threshold)
+        out = _sm120_sage_fp8_sparse_attention(
+            query,
+            key,
+            value,
+            plan.index,
+            plan.capacity,
+            self.softmax_scale,
+            plan.counts,
+        )
+        logger.info_once(
+            f"MeanSim SM120 Q64/K64 active: S={query.shape[1]} H={query.shape[2]}"
+        )
+        return out

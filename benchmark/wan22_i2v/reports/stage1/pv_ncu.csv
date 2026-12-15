@@ -1,0 +1,5 @@
+tau,smsp__inst_executed_pipe_tensor_subpipe_imma.sum,smsp__inst_executed_pipe_tensor_subpipe_hmma.sum,sm__warps_active.avg.pct_of_peak_sustained_active,sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_active,dram__bytes_op_read.sum,dram__bytes_op_write.sum,lts__t_bytes.sum,smsp__warp_issue_stalled_long_scoreboard_per_warp_active.pct,smsp__warp_issue_stalled_short_scoreboard_per_warp_active.pct,smsp__warp_issue_stalled_barrier_per_warp_active.pct,smsp__warp_issue_stalled_math_pipe_throttle_per_warp_active.pct
+0,894159360.0,894159360.0,16.56,79.12,321030656.0,163178752.0,114847956832.0,7.3,3.64,0.1,22.71
+50,894159360.0,894159360.0,16.56,74.44,320878080.0,163053056.0,114847867296.0,7.54,4.01,0.1,20.67
+6,894159360.0,622063424.0,16.56,68.24,320890880.0,163552768.0,114846317696.0,10.6,3.3,0.1,18.96
+2,894159360.0,239804704.0,16.56,57.92,319079936.0,163129344.0,114842835520.0,16.29,2.18,0.1,14.86

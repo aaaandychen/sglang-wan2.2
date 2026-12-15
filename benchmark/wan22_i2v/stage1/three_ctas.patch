@@ -1,0 +1,5 @@
+--- a/kernel.py
++++ b/kernel.py
+@@ -885,1 +885,1 @@
+-            min_blocks_per_mp=1,
++            min_blocks_per_mp=3,

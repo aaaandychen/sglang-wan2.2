@@ -1454,6 +1454,15 @@ class WanTransformer3DModel(CachableDiT, LayerwiseOffloadableModuleMixin):
 
         # misc
         self.sp_size = get_sp_world_size()
+        attn_cfg = getattr(get_global_server_args(), "attention_backend_config", None) or {}
+        self._wan_tile = attn_cfg.get("wan_tile", "raster")
+        self._tile_start = int(attn_cfg.get("wan_tile_start_step", 0))
+        if self._wan_tile not in ("raster", "spatial", "volume"):
+            raise ValueError("wan_tile must be raster, spatial or volume")
+        if self._wan_tile != "raster" and attn_cfg.get("prefix_tokens", 0):
+            raise ValueError(
+                "Compact tiles do not preserve the entire first-frame prefix"
+            )
 
         # Get rotary embeddings
         d = self.hidden_size // self.num_attention_heads
@@ -1580,6 +1589,9 @@ class WanTransformer3DModel(CachableDiT, LayerwiseOffloadableModuleMixin):
             quant_config=quant_config,
         )
 
+    def _tile_shape(self):
+        return (2, 4, 8) if self._wan_tile == "volume" else (1, 8, 8)
+
     @lru_cache(maxsize=1)
     def _compute_rope_for_sequence_shard(
         self,
@@ -1588,7 +1600,23 @@ class WanTransformer3DModel(CachableDiT, LayerwiseOffloadableModuleMixin):
         frame_stride_local: int,
         width_local: int,
         device: torch.device,
+        tiled: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        if tiled:
+            from sglang.multimodal_gen.runtime.models.dits.wan_tile import (
+                shard_rope,
+                tile_order,
+            )
+
+            shape = (
+                local_len * self.sp_size // frame_stride_local,
+                frame_stride_local // width_local,
+                width_local,
+            )
+            perm, _ = tile_order(shape, self._tile_shape(), device)
+            return shard_rope(
+                self.rotary_emb, perm, rank, local_len, frame_stride_local, width_local
+            )
         return self.rotary_emb.forward_3d_sequence_shard(
             local_len, rank, frame_stride_local, width_local, device
         )
@@ -1663,6 +1691,26 @@ class WanTransformer3DModel(CachableDiT, LayerwiseOffloadableModuleMixin):
 
         # shape is [B, T' * H' * W', C]
         seq_len_orig = hidden_states.shape[1]
+        inverse = None
+        if (
+            self._wan_tile != "raster"
+            and get_forward_context().current_timestep >= self._tile_start
+        ):
+            from sglang.multimodal_gen.runtime.models.dits.wan_tile import tile_order
+
+            if (
+                not sequence_shard_enabled
+                or seq_len_orig % self.sp_size
+                or timestep.ndim != 1
+            ):
+                raise ValueError(
+                    "Wan tiles require even sequence sharding and a scalar timestep per video"
+                )
+            shape = (post_patch_num_frames, post_patch_height, post_patch_width)
+            perm, inverse = tile_order(shape, self._tile_shape(), hidden_states.device)
+            if not torch.compiler.is_compiling():
+                retain_capture_inputs(perm, inverse)
+            hidden_states = hidden_states.index_select(1, perm)
         seq_shard_pad = 0
         if sequence_shard_enabled:
             if seq_len_orig % self.sp_size != 0:
@@ -1687,6 +1735,7 @@ class WanTransformer3DModel(CachableDiT, LayerwiseOffloadableModuleMixin):
                 frame_stride,
                 post_patch_width,
                 hidden_states.device,
+                tiled=inverse is not None,
             )
             # Both experts share the method's single-entry LRU. Switching
             # experts can evict pointers baked into the first graph segment.
@@ -1840,6 +1889,8 @@ class WanTransformer3DModel(CachableDiT, LayerwiseOffloadableModuleMixin):
             if seq_shard_pad > 0:
                 hidden_states = hidden_states[:, :seq_len_orig, :]
 
+        if inverse is not None:
+            hidden_states = hidden_states.index_select(1, inverse)
         return self._unpatchify(
             hidden_states,
             temb,

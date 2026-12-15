@@ -212,6 +212,22 @@ class _SageAttention3BackendResolver(_CudaAttentionBackendResolver):
             return AttentionBackendEnum.TORCH_SDPA
 
 
+class _SpargeSM120BackendResolver(_CudaAttentionBackendResolver):
+    backend = AttentionBackendEnum.SPARGE_SM120
+
+    @classmethod
+    def resolve(cls, platform) -> str:
+        capability = platform.get_device_capability()
+        if capability is None or (capability.major, capability.minor) != (12, 0):
+            raise ValueError("sparge_sm120 requires compute capability 12.0")
+        from sglang.multimodal_gen.runtime.layers.attention.backends.subblock_sparse_attn import (
+            _load_sm120_sage_ops,
+        )
+
+        _load_sm120_sage_ops()
+        return "sglang.multimodal_gen.runtime.layers.attention.backends.sparge_sm120_attn.SpargeSM120Backend"
+
+
 class _SpargeAttentionBackendResolver(_CudaAttentionBackendResolver):
     backend = AttentionBackendEnum.SPARGE_ATTN
     supported_capabilities = {(8, 0), (8, 6), (8, 7), (8, 9), (9, 0)}
@@ -584,6 +600,7 @@ _CUDA_ATTENTION_BACKEND_RESOLVERS = {
         _SageAttentionBackendResolver,
         _SageAttention3BackendResolver,
         _SpargeAttentionBackendResolver,
+        _SpargeSM120BackendResolver,
         _VideoSparseAttentionBackendResolver,
         _VideoSparseAttentionH3BackendResolver,
         _HybridWindowAttentionH3BackendResolver,

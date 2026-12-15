@@ -1,0 +1,9 @@
+[
+  {"name":"dense","settings":{"keep":1},"case":"i2v-07"},
+  {"name":"audit","settings":{},"case":"i2v-07"},
+  {"name":"m160","settings":{"keep":0.5},"case":"i2v-07"},
+  {"name":"audit","settings":{},"case":"i2v-03"},
+  {"name":"audit","settings":{},"case":"i2v-01"},
+  {"name":"dense","settings":{"keep":1},"case":"i2v-03"},
+  {"name":"dense","settings":{"keep":1},"case":"i2v-01"}
+]

@@ -1,0 +1,55 @@
+--- a/kernel.py
++++ b/kernel.py
+@@ -32,1 +32,2 @@
+-import cutlass.utils as utils
++import cutlass.utils as utils
++from cutlass.experimental.primitives.nvvm_wrapper import barrier_cta_red
+@@ -460,9 +460,0 @@
+-                V_pipeline.producer_acquire(V_producer_state)
+-                cute.copy(
+-                    tma_atom_V,
+-                    tVgV[None, physical_idx],
+-                    tVsV[None, V_producer_state.index],
+-                    tma_bar_ptr=V_pipeline.producer_get_barrier(V_producer_state),
+-                )
+-                V_pipeline.producer_commit(V_producer_state)
+-                V_producer_state.advance()
+@@ -558,2 +550,13 @@
+-            # All warps must participate in the single-stage V pipeline,
+-            # even if a warp skips normalization and the entire FP8 PV MMA.
++            # One V tile is shared by all four warps. Only advance its barrier
++            # when a load was actually issued. K keeps the original lookahead.
++            need_v = barrier_cta_red(take, barrier_id=3, kind="or", thread_count=128)
++            if need_v and warp_idx == 0:
++                V_pipeline.producer_acquire(V_producer_state)
++                cute.copy(
++                    tma_atom_V,
++                    tVgV[None, n_tile_idx],
++                    tVsV[None, V_producer_state.index],
++                    tma_bar_ptr=V_pipeline.producer_get_barrier(V_producer_state),
++                )
++                V_pipeline.producer_commit(V_producer_state)
++                V_producer_state.advance()
+@@ -597,16 +600,6 @@
+-            else:
+-                V_wait_status = V_pipeline.consumer_try_wait(V_consumer_state)
+-                V_pipeline.consumer_wait(V_consumer_state, V_wait_status)
+-            V_pipeline.consumer_release(V_consumer_state)
+-            V_consumer_state.advance()
+-
+-            if warp_idx == 0 and preload_count < num_n_tiles:
+-                V_pipeline.producer_acquire(V_producer_state)
+-                cute.copy(
+-                    tma_atom_V,
+-                    tVgV[None, next_n_tile_idx],
+-                    tVsV[None, V_producer_state.index],
+-                    tma_bar_ptr=V_pipeline.producer_get_barrier(V_producer_state),
+-                )
+-                V_pipeline.producer_commit(V_producer_state)
+-                V_producer_state.advance()
++            elif need_v:
++                V_wait_status = V_pipeline.consumer_try_wait(V_consumer_state)
++                V_pipeline.consumer_wait(V_consumer_state, V_wait_status)
++            if need_v:
++                V_pipeline.consumer_release(V_consumer_state)
++                V_consumer_state.advance()

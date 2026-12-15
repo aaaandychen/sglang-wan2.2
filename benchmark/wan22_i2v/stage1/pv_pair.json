@@ -1,0 +1,7 @@
+[
+  {"name":"prime","settings":{"step_keep":[1,0.5,0.5,0.5],"pv_threshold":6},"case":"i2v-07"},
+  {"name":"pv_0","settings":{"step_keep":[1,0.5,0.5,0.5]},"case":"i2v-07"},
+  {"name":"pv_6","settings":{"step_keep":[1,0.5,0.5,0.5],"pv_threshold":6},"case":"i2v-07"},
+  {"name":"pv_6","settings":{"step_keep":[1,0.5,0.5,0.5],"pv_threshold":6},"case":"i2v-07"},
+  {"name":"pv_0","settings":{"step_keep":[1,0.5,0.5,0.5]},"case":"i2v-07"}
+]

@@ -1,0 +1,36 @@
+--- a/kernel.py
++++ b/kernel.py
+@@ -578,1 +577,0 @@
+-                _rescale_o_for_next_acc_fp8(tOrO, row_scale)
+@@ -596,1 +595,1 @@
+-                _accumulate_o_block_fp8(tOrO, tOrO_block)
++                _scaled_merge(tOrO, tOrO_block, row_scale)
+@@ -1094,20 +1093,8 @@
+-@cute.jit
+-def _rescale_o_for_next_acc_fp8(
+-    tOrO: cute.ThrMma,
+-    prev_ratio_m: cute.Tensor,
+-):
+-    tOrO_mn = layout_utils.reshape_acc_to_mn(tOrO)
+-    for m in cutlass.range(cute.size(prev_ratio_m), unroll_full=True):
+-        should_rescale = cute.arch.vote_ballot_sync(prev_ratio_m[m] < 1.0) != 0
+-        if should_rescale:
+-            tOrO_mn[m, None].store(tOrO_mn[m, None].load() * prev_ratio_m[m])
+-
+-
+-@cute.jit
+-def _accumulate_o_block_fp8(
+-    tOrO: cute.Tensor,
+-    tOrO_block: cute.Tensor,
+-) -> None:
+-    """Promote each FP16 PV result and merge it into the FP32 O accumulator."""
+-    for i in cutlass.range(cute.size(tOrO), unroll_full=True):
+-        tOrO[i] += tOrO_block[i].to(cutlass.Float32)
++@cute.jit
++def _scaled_merge(tOrO: cute.Tensor, tOrO_block: cute.Tensor, ratio: cute.Tensor):
++    # Scale the FP32 history and add the fresh FP16 contribution together.
++    dst = layout_utils.reshape_acc_to_mn(tOrO)
++    inc = layout_utils.reshape_acc_to_mn(tOrO_block)
++    for m in cutlass.range_constexpr(cute.size(ratio)):
++        for n in cutlass.range_constexpr(cute.size(dst, mode=[1])):
++            dst[m,n] = dst[m,n] * ratio[m] + inc[m,n].to(cutlass.Float32)

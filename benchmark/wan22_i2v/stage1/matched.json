@@ -1,0 +1,12 @@
+[
+  {"name":"dense","settings":{"keep":1},"case":"i2v-07"},
+  {"name":"subblock120","settings":{"step_keep":[1,0.5,0.5,0.5]},"case":"i2v-07"},
+  {"name":"sage120","settings":{"step_keep":[1,0.5,0.5,0.5]},"case":"i2v-07"},
+  {"name":"prefix120","settings":{"step_keep":[1,0.5,0.5,0.5],"prefix_tokens":3600},"case":"i2v-07"},
+  {"name":"subblock120","settings":{"step_keep":[1,0.5,0.5,0.5]},"case":"i2v-03"},
+  {"name":"sage120","settings":{"step_keep":[1,0.5,0.5,0.5]},"case":"i2v-03"},
+  {"name":"prefix120","settings":{"step_keep":[1,0.5,0.5,0.5],"prefix_tokens":3600},"case":"i2v-03"},
+  {"name":"subblock120","settings":{"step_keep":[1,0.5,0.5,0.5]},"case":"i2v-01"},
+  {"name":"sage120","settings":{"step_keep":[1,0.5,0.5,0.5]},"case":"i2v-01"},
+  {"name":"prefix120","settings":{"step_keep":[1,0.5,0.5,0.5],"prefix_tokens":3600},"case":"i2v-01"}
+]

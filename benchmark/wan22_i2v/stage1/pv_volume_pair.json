@@ -1,0 +1,7 @@
+[
+  {"name": "prime", "case": "i2v-07", "settings": {"wan_tile": "volume", "wan_tile_start_step": 1, "step_keep": [1, 0.45, 0.45, 0.45], "pv_threshold": 6.0}},
+  {"name": "volume45", "case": "i2v-07", "settings": {"wan_tile": "volume", "wan_tile_start_step": 1, "step_keep": [1, 0.45, 0.45, 0.45]}},
+  {"name": "pv_tile45", "case": "i2v-07", "settings": {"wan_tile": "volume", "wan_tile_start_step": 1, "step_keep": [1, 0.45, 0.45, 0.45], "pv_threshold": 6.0}},
+  {"name": "pv_tile45", "case": "i2v-07", "settings": {"wan_tile": "volume", "wan_tile_start_step": 1, "step_keep": [1, 0.45, 0.45, 0.45], "pv_threshold": 6.0}},
+  {"name": "volume45", "case": "i2v-07", "settings": {"wan_tile": "volume", "wan_tile_start_step": 1, "step_keep": [1, 0.45, 0.45, 0.45]}}
+]

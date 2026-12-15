@@ -1,0 +1,7 @@
+gate,count,median_ms,registers_per_thread,shared_bytes,local_bytes_per_thread,threads,cta_upper_bound,warp_upper_bound,max_warps
+pv_tau_0,10,27.477585,226,41088,0,128,2,8,48
+pv_tau_50,10,28.2396665,228,41088,0,128,2,8,48
+pv_tau_8,10,26.743967,228,41088,0,128,2,8,48
+pv_tau_6,10,25.3361875,228,41088,0,128,2,8,48
+pv_tau_4,10,23.2125665,228,41088,0,128,2,8,48
+pv_tau_2,10,20.980705,228,41088,0,128,2,8,48

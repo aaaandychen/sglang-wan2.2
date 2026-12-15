@@ -1,0 +1,103 @@
+--- a/kernel.py
++++ b/kernel.py
+@@ -119,22 +119,6 @@
+         )
+         self.num_threads = 128
+-        # kv_stage is fixed at 1. Measured on SM120 (ncu, block_size=128):
+-        # 230 registers/thread and 41KB dynamic smem/block (Q 8KB + K 8KB +
+-        # V 8KB + O 16KB), both independently capping occupancy at 2
+-        # blocks/SM (65536 regs/SM -> floor(65536/(230*128))=2;
+-        # 100KB smem/SM -> floor(100KB/41KB)=2). kv_stage=2 compiles fine
+-        # (doubling K/V to 56KB/block is still far under the ~100KB/block
+-        # opt-in max), but it drops the *smem* block limit to
+-        # floor(100KB/56KB)=1 while leaving the register-derived limit at 2
+-        # (tSrK/tOrV stay single fragments regardless of depth), so smem
+-        # becomes the new, tighter bottleneck -- occupancy would regress
+-        # from 2 blocks/SM to 1. Whether the deeper pipeline's extra latency
+-        # hiding offsets that occupancy loss is unmeasured (would need a
+-        # runtime comparison); kv_stage=1 is kept as the higher-occupancy
+-        # choice, not because it is proven the faster one.
+-        # V's smem index is therefore always 0 (== K_consumer_state.index when
+-        # kv_stage == 1), which is why it is hardcoded rather than tracked via
+-        # V_consumer_state.index.
+-        self.kv_stage = 1
++        # O aliases Q/K after the main loop, freeing space for the second K/V slots.
++        self.kv_stage = 2
+         self.q_stage = 1
+ 
+@@ -447,26 +431,27 @@
+             Q_producer_state.advance()
+ 
+-            preload_count = cutlass.Int32(0)
+-            if preload_count < num_n_tiles:
+-                logical_idx = num_n_tiles - 1 - preload_count
+-                physical_idx = gIndices[logical_idx]
+-                K_pipeline.producer_acquire(K_producer_state)
+-                cute.copy(
+-                    tma_atom_K,
+-                    tKgK[None, physical_idx],
+-                    tKsK[None, K_producer_state.index],
+-                    tma_bar_ptr=K_pipeline.producer_get_barrier(K_producer_state),
+-                )
+-                K_pipeline.producer_commit(K_producer_state)
+-                K_producer_state.advance()
+-                V_pipeline.producer_acquire(V_producer_state)
+-                cute.copy(
+-                    tma_atom_V,
+-                    tVgV[None, physical_idx],
+-                    tVsV[None, V_producer_state.index],
+-                    tma_bar_ptr=V_pipeline.producer_get_barrier(V_producer_state),
+-                )
+-                V_pipeline.producer_commit(V_producer_state)
+-                V_producer_state.advance()
++            for warm in cutlass.range_constexpr(self.kv_stage):
++                preload_count = cutlass.Int32(warm)
++                if preload_count < num_n_tiles:
++                    logical_idx = num_n_tiles - 1 - preload_count
++                    physical_idx = gIndices[logical_idx]
++                    K_pipeline.producer_acquire(K_producer_state)
++                    cute.copy(
++                        tma_atom_K,
++                        tKgK[None, physical_idx],
++                        tKsK[None, K_producer_state.index],
++                        tma_bar_ptr=K_pipeline.producer_get_barrier(K_producer_state),
++                    )
++                    K_pipeline.producer_commit(K_producer_state)
++                    K_producer_state.advance()
++                    V_pipeline.producer_acquire(V_producer_state)
++                    cute.copy(
++                        tma_atom_V,
++                        tVgV[None, physical_idx],
++                        tVsV[None, V_producer_state.index],
++                        tma_bar_ptr=V_pipeline.producer_get_barrier(V_producer_state),
++                    )
++                    V_pipeline.producer_commit(V_producer_state)
++                    V_producer_state.advance()
+         cute.arch.sync_threads()
+ 
+@@ -493,6 +478,9 @@
+         pv_done = cutlass.Int32(0)
+         n_tile_idx = cutlass.Int32(0)
++        queued_idx = cutlass.Int32(0)
+         if num_n_tiles > 0:
+             n_tile_idx = gIndices[num_n_tiles - 1]
++        if num_n_tiles > 1:
++            queued_idx = gIndices[num_n_tiles - 2]
+         for load_count in cutlass.range(0, num_n_tiles, 1, unroll=1):
+             if cutlass.const_expr(self.has_block_sizes):
+@@ -593,5 +581,5 @@
+                     tOrP,
+                     tOrV,
+-                    tOsV_copy[None, None, None, 0],
++                    tOsV_copy[None, None, None, V_consumer_state.index],
+                     smem_tiled_copy_V,
+                 )
+@@ -614,5 +602,7 @@
+                 V_producer_state.advance()
+ 
+-            n_tile_idx = next_n_tile_idx
++            # The lookahead transfer targets i+2. Scale and mask must follow i+1.
++            n_tile_idx = queued_idx
++            queued_idx = next_n_tile_idx
+ 
+         if cutlass.const_expr(self.record_pv):

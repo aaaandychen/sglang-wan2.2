@@ -55,6 +55,7 @@ class AttentionBackendEnum(enum.Enum):
     FP8_FA_SM120 = enum.auto()
     NO_ATTENTION = enum.auto()
     AMX_ATTN = enum.auto()
+    SPARGE_SM120 = enum.auto()
 
     def __str__(self):
         return self.name.lower()
@@ -71,6 +72,7 @@ class AttentionBackendEnum(enum.Enum):
             AttentionBackendEnum.SLA_ATTN,
             AttentionBackendEnum.SAGE_SLA_ATTN,
             AttentionBackendEnum.SPARGE_ATTN,
+            AttentionBackendEnum.SPARGE_SM120,
             AttentionBackendEnum.LASER_ATTN,
             AttentionBackendEnum.BLOCK_SPARSE_ATTN,
             AttentionBackendEnum.RAIN_FUSION_ATTN,
