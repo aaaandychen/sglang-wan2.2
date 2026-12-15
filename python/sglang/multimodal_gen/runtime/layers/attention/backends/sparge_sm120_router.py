@@ -6,6 +6,7 @@ upstream CUDA extension, second-stage PV pruning, or duplicate INT8 packing.
 """
 
 import math
+from functools import lru_cache
 from typing import NamedTuple
 
 import torch
@@ -91,8 +92,13 @@ def _select(
     CAP,
     HAS_SIM: tl.constexpr,
     BLOCK: tl.constexpr,
+    HEAD_K=None,
 ):
     row = tl.program_id(0)
+    if HEAD_K is not None:
+        # One budget per local head. All query blocks share the budget,
+        # but their selected keys are still input-dependent.
+        K = tl.load(HEAD_K + row // NQ)
     col = tl.arange(0, BLOCK)
     real = col < NK
     s = tl.load(Scores + row * NK + col, real, other=-float("inf"))
@@ -122,16 +128,46 @@ def _select(
         tl.store(Counts + row, tl.sum(keep.to(tl.int32), 0))
 
 
-def select(scores, k, *, prefix=0, q_sim=None, k_sim=None, threshold=-0.1):
+@lru_cache(maxsize=2048)
+def _head_counts(counts, device):
+    # Static policy, uploaded once per distinct layer/step on this device.
+    return torch.tensor(counts, dtype=torch.int32, device=device)
+
+
+def select(
+    scores,
+    k,
+    *,
+    prefix=0,
+    q_sim=None,
+    k_sim=None,
+    threshold=-0.1,
+    head_blocks=(),
+    head_capacity=0,
+):
     h, nq, nk = scores.shape
     if not (1 <= k <= nk and 0 <= prefix <= nk):
         raise ValueError("Block count or protected prefix outside the key sequence")
     if (q_sim is None) != (k_sim is None):
         raise ValueError("Both Q and K similarities are required")
+    head_k = None
+    if head_capacity and not head_blocks:
+        raise ValueError("A head capacity requires head budgets")
+    if head_blocks:
+        if len(head_blocks) != h or min(head_blocks) < 1 or max(head_blocks) > nk:
+            raise ValueError("Expected one valid block count per local head")
+        if q_sim is not None or prefix:
+            raise ValueError("Per-head counts require unprotected Top-k")
+        k = head_capacity or max(head_blocks)
+        if not max(head_blocks) <= k <= nk:
+            raise ValueError(
+                "Head table width cannot truncate selected keys or exceed NK"
+            )
+        head_k = _head_counts(tuple(head_blocks), scores.device)
     cap = nk if q_sim is not None else min(nk, k + prefix)
     idx = torch.empty((1, h, nq, cap), device=scores.device, dtype=torch.int32)
     counts = None
-    if prefix or q_sim is not None:
+    if prefix or q_sim is not None or head_blocks:
         counts = torch.empty((1, h, nq), device=scores.device, dtype=torch.int32)
     _select[(h * nq,)](
         scores,
@@ -147,11 +183,14 @@ def select(scores, k, *, prefix=0, q_sim=None, k_sim=None, threshold=-0.1):
         cap,
         q_sim is not None,
         triton.next_power_of_2(nk),
+        head_k,
     )
     return BlockPlan(idx, cap, counts)
 
 
-def route(q, k, keep, *, prefix_tokens=0, threshold=-0.1):
+def route(
+    q, k, keep, *, prefix_tokens=0, threshold=-0.1, head_blocks=(), head_capacity=0
+):
     if q.shape != k.shape or q.shape[0] != 1 or q.shape[-1] != 128:
         raise ValueError("MeanSim requires matching [1,S,H,128] tensors")
     if q.stride(-1) != 1 or k.stride(-1) != 1:
@@ -166,4 +205,6 @@ def route(q, k, keep, *, prefix_tokens=0, threshold=-0.1):
         q_sim=qs,
         k_sim=ks,
         threshold=threshold,
+        head_blocks=head_blocks,
+        head_capacity=head_capacity,
     )

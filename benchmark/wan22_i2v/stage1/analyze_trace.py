@@ -49,6 +49,10 @@ def analyze(root, request=None):
             if (pid, cid) not in active:
                 continue
             events[gpu].append(((t - start) * 1.0e-6, (u - start) * 1.0e-6, names[k]))
+    return analyze_events(events)
+
+
+def analyze_events(events):
     comm = [
         [i for i, e in enumerate(log) if e[2].startswith("ncclDevKernel_SendRecv")]
         for log in events

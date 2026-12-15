@@ -59,17 +59,54 @@ class MeanSimSchedule(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     pv_threshold: float | None = None
 
     # One row per denoising step. Empty rows inherit the step defaults.
+    # Optional absolute K64 budgets [step][layer][global head] for the calibrated
+    # four-way Wan layout. An empty step keeps its scalar schedule.
+    head_blocks: tuple[tuple[tuple[int, ...], ...], ...] = ()
+    # A shared row stride avoids compiling FlashInfer for each layer's max K.
+    # Zero uses the local maximum, useful as a variable-stride control.
+    head_capacity: int = 0
     layer_keep: tuple[tuple[float, ...], ...] = ()
     layer_pv_threshold: tuple[tuple[float | None, ...], ...] = ()
 
     def __post_init__(self):
-        tables = (self.layer_keep, self.layer_pv_threshold)
+        tables = (self.layer_keep, self.layer_pv_threshold, self.head_blocks)
         steps = {len(t) for t in (*tables, self.step_keep) if t}
         widths = {len(row) for t in tables for row in t if row}
         if len(steps) > 1 or len(widths) > 1:
             raise ValueError(
                 "Expected matching step and layer counts for scheduling tables"
             )
+        if self.head_capacity and (
+            not self.head_blocks or not 1 <= self.head_capacity <= 1182
+        ):
+            raise ValueError(
+                "head_capacity requires head budgets and at most 1182 keys"
+            )
+        if self.head_blocks:
+            if self.prefix_tokens or self.sim_threshold >= 0:
+                raise ValueError(
+                    "Head budgets cannot use similarity or prefix overrides"
+                )
+            for step, layers in enumerate(self.head_blocks):
+                for layer, heads in enumerate(layers):
+                    keep = self.budget(step, layer)
+                    if (
+                        keep == 1
+                        or len(heads) != 40
+                        or not all(
+                            1 <= k <= (self.head_capacity or 1182) for k in heads
+                        )
+                    ):
+                        raise ValueError(
+                            "Expected 40 valid head budgets for every sparse layer"
+                        )
+                    if any(
+                        sum(heads[i : i + 10]) != int(1182 * keep) * 10
+                        for i in range(0, 40, 10)
+                    ):
+                        raise ValueError(
+                            "Each Ulysses rank must match the requested block budget"
+                        )
         if any(not (0 < x <= 1) for row in self.layer_keep for x in row):
             raise ValueError("layer_keep must be in (0,1]")
         if any(
@@ -151,6 +188,12 @@ class SpargeSM120Impl(FP8FlashAttentionSM120Impl):
             type=MeanSimSchedule,
         )
 
+        if (
+            self.schedule.head_blocks
+            and get_global_server_args().enable_breakable_cuda_graph
+        ):
+            raise ValueError("Per-step Wan head budgets require eager execution")
+
         if self.schedule.pv_threshold is not None or any(
             x is not None for row in self.schedule.layer_pv_threshold for x in row
         ):
@@ -186,12 +229,32 @@ class SpargeSM120Impl(FP8FlashAttentionSM120Impl):
         keep = self.schedule.budget(step, self.layer)
         if keep == 1.0:
             return self._run(query[0], key[0], value[0]).unsqueeze(0)
+        head_blocks = ()
+        if self.schedule.head_blocks:
+            from sglang.multimodal_gen.runtime.distributed.parallel_state import (
+                get_ulysses_parallel_rank,
+                get_ulysses_parallel_world_size,
+            )
+
+            layers = self.schedule._row(self.schedule.head_blocks, step, self.layer)
+            if layers:
+                if (
+                    query.shape[1:3] != (75600, 10)
+                    or get_ulysses_parallel_world_size() != 4
+                ):
+                    raise ValueError(
+                        "Wan head budgets require 75,600 tokens and Ulysses 4"
+                    )
+                start = 10 * get_ulysses_parallel_rank()
+                head_blocks = layers[self.layer][start : start + 10]
         plan = sparge_sm120_router.route(
             query,
             key,
             keep,
             prefix_tokens=self.schedule.prefix_tokens,
             threshold=self.schedule.sim_threshold,
+            head_blocks=head_blocks,
+            head_capacity=self.schedule.head_capacity if head_blocks else 0,
         )
         threshold = self.schedule.threshold(step, self.layer)
         if threshold is not None:

@@ -31,7 +31,15 @@ def test_schedule():
     assert sum(cfg.budget(t, i) < 1 for t in range(4) for i in range(40)) == 120
     ends = MeanSimSchedule(step_keep=(1.0, 1.0, 0.5, 0.5), dense_layers=(0, 1, 38, 39))
     assert sum(ends.budget(t, i) < 1 for t in range(4) for i in range(40)) == 72
+    per_rank = (450, 494) * 5
+    schedule = MeanSimSchedule(step_keep=(1.0, 0.4), head_blocks=((), (per_rank * 4,)))
+    assert schedule.budget(1, 0) == 0.4
     for kw in (
+        {"keep": 0.4, "head_blocks": (((472,) * 39,),)},
+        {"keep": 0.4, "head_blocks": (((473,) * 40,),)},
+        {"keep": 0.4, "head_blocks": (((472,) * 40,),), "prefix_tokens": 1},
+        {"keep": 0.4, "head_blocks": (((472,) * 40,),), "head_capacity": 471},
+        {"head_capacity": 500},
         {"keep": 0.0},
         {"wan_tile": "volume", "prefix_tokens": 3600},
         {"step_keep": (1.0, 1.1)},
@@ -49,6 +57,23 @@ def test_router():
     )
 
     torch.manual_seed(42)
+    tied = torch.zeros((2, 5, 16), device="cuda")
+    table = select(tied, 4, head_blocks=(2, 6))
+    assert table.capacity == 6
+    for h, n in enumerate([2, 6]):
+        assert torch.all(table.counts[0, h] == n)
+        assert torch.all(table.index[0, h, :, :n] == torch.arange(n, device="cuda"))
+    fixed = select(tied, 4, head_blocks=(2, 6), head_capacity=10)
+    assert fixed.capacity == 10
+    assert torch.equal(fixed.counts, table.counts)
+    for h, n in enumerate((2, 6)):
+        assert torch.equal(fixed.index[:, h, :, :n], table.index[:, h, :, :n])
+    for cap in (1, 5, 17):
+        with unittest.TestCase().assertRaises(ValueError):
+            select(tied, 4, head_blocks=(2, 6), head_capacity=cap)
+    for bad in ((3,), (3, 0), (2, 17)):
+        with unittest.TestCase().assertRaises(ValueError):
+            select(tied, 4, head_blocks=bad)
     x = torch.randn(1, 75600, 2, 128, dtype=torch.bfloat16, device="cuda")
     for center in (False, True):
         avg, sim = pool(x, 64, center=center, similarity=True)

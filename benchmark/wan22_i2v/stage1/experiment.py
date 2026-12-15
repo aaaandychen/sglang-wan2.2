@@ -6,6 +6,37 @@ import os
 from pathlib import Path
 
 
+def paired_matrix(policy):
+    """Compare uniform 45%, a time schedule, and that schedule with head budgets."""
+    from itertools import permutations
+
+    baseline = json.loads(Path(__file__).with_name("volume45.json").read_text())
+    candidate = json.loads(policy.read_text())
+    for cfg in (baseline, candidate):
+        assert cfg["wan_tile"] == "volume" and cfg["wan_tile_start_step"] == 1
+    uniform = dict(baseline, step_keep=candidate["step_keep"])
+    variants = [
+        ("headfixed", candidate),
+        ("volume45", baseline),
+        ("step_only", uniform),
+    ]
+
+    def make(i, j):
+        name, settings = variants[j]
+        return dict(name=name, case=f"i2v-{i:02d}", settings=settings)
+
+    # Prime all three paths. Only bench.py's first request saves trajectories.
+    matrix = [make(1, j) for j in range(3)]
+    orders = list(permutations(range(3)))
+    for repeat in range(2):
+        for i in range(1, 11):
+            order = orders[(i - 1) % len(orders)]
+            if repeat:
+                order = order[::-1]
+            matrix.extend(make(i, j) for j in order)
+    return matrix
+
+
 def install():
     import msgspec
     import torch
@@ -25,9 +56,14 @@ def install():
 
     out = Path(os.environ["WAN_STUDY"])
     variants = json.loads((out / "matrix.json").read_text())
-    plans = [
-        msgspec.convert(v.get("settings", {}), type=MeanSimSchedule) for v in variants
-    ]
+    plans = []
+    head_file = out / "heads.json"
+    head_tables = json.loads(head_file.read_text()) if head_file.exists() else {}
+    for v in variants:
+        settings = dict(v.get("settings", {}))
+        if "head_targets" in v:
+            settings["head_blocks"] = head_tables[v["name"]]
+        plans.append(msgspec.convert(settings, type=MeanSimSchedule))
 
     pv_rows = []
 
@@ -123,12 +159,29 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-dir", type=Path, required=True)
-    parser.add_argument("--matrix", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--matrix", type=Path)
+    source.add_argument("--pair-heads", type=Path)
     opts, rest = parser.parse_known_args()
-    variants = json.loads(opts.matrix.read_text())
+    variants = (
+        paired_matrix(opts.pair_heads)
+        if opts.pair_heads
+        else json.loads(opts.matrix.read_text())
+    )
     assert len(variants) >= 2 and variants[0]["case"] == variants[1]["case"]
     opts.run_dir.mkdir(parents=True, exist_ok=True)
     (opts.run_dir / "matrix.json").write_text(json.dumps(variants, indent=2))
+    if any("head_targets" in v for v in variants):
+        from head_budget import read, table
+
+        audit = read(Path("/exp/stage1/study01"))
+        targets = {
+            v["name"]: v["head_targets"] for v in variants if "head_targets" in v
+        }
+        heads = {
+            name: table(audit, steps)["head_blocks"] for name, steps in targets.items()
+        }
+        (opts.run_dir / "heads.json").write_text(json.dumps(heads))
     os.environ["WAN_STUDY"] = str(opts.run_dir)
     sys.argv = [
         sys.argv[0],

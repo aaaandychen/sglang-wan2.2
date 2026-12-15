@@ -5,7 +5,7 @@ cd /sgl-workspace/sglang/benchmark/wan22_i2v
 export CUDA_VISIBLE_DEVICES=0,1,2,3 PYTHONDONTWRITEBYTECODE=1
 export PYTHONPATH=/sgl-workspace/sglang/python:$PWD
 [[ -f /exp/.wan22-results ]] || exit 1
-mode=${1:?capture, layer, edge, verify, pv-bench, pv-test, pv-profile, pv-hardware, pv-pair, pv-cta, pv-export, study, formal, profile, test or quality}
+mode=${1:?capture, layer, edge, verify, pv-bench, pv-test, pv-profile, pv-hardware, pv-pair, pv-cta, pv-export, study, head-pair, formal, profile, test or quality}
 id=${2:?fresh result directory name}
 shift 2
 [[ $id =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
@@ -99,6 +99,9 @@ case "$mode" in
             opts+=(--attention-backend-config "stage1/$2.json")
         fi
         profiler=(nsys profile --cuda-flush-interval="${WAN_NSYS_FLUSH_MS:-1000}" --sample=none --cpuctxsw=none --trace=cuda,nvtx --output="$out/trace") ;;
+    head-pair)
+        script=stage1/experiment.py
+        opts=(--pair-heads "stage1/${1:?policy name}.json" --step-trace --attention-backend-config stage1/volume45.json) ;;
     study)
         script=stage1/experiment.py
         opts=(--matrix "stage1/${1:?matrix name}.json" --step-trace --save-latents)
