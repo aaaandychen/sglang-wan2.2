@@ -82,6 +82,8 @@ def main(*, expected_self_backend="fp8_fa_sm120"):
             "ulysses_degree",
             "component_residency",
             "encoder_parallel",
+            "wan_i2v_reuse_prefix",
+            "wan_i2v_fp16_late_convs",
             "wan_rank0_text_encoder",
             "wan_t5_fp32_on_device",
             "component_quantizations",
@@ -91,6 +93,15 @@ def main(*, expected_self_backend="fp8_fa_sm120"):
     cfg["text_encoder_precisions"] = server.pipeline_config.text_encoder_precisions
     cfg["scheduler"] = server.pipeline_config.scheduler_class_override
     cfg["cfg_parallel_degree"] = server.cfg_parallel_degree
+    if cfg["wan_i2v_fp16_late_convs"]:
+        assert params.get("quality") == "high", "FP16 decode benchmark requires --quality high"
+    cfg["ulysses_pipeline_groups"] = int(
+        os.getenv("SGLANG_DIFFUSION_ULYSSES_PIPELINE_GROUPS", "-1")
+    )
+    if os.getenv("SGLANG_DIFFUSION_WAN_LOWBIT_ULYSSES") == "1":
+        assert expected_self_backend == "sparge_sm120"
+        assert cfg["ulysses_pipeline_groups"] == 5 and server.ulysses_degree == 4
+        cfg["wan_lowbit_ulysses"] = True
     cfg["step_trace"] = opts.step_trace
     cfg["final_latents"] = opts.final_latents
     if opts.original:
