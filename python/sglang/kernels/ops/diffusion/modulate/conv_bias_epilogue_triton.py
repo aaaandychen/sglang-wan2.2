@@ -62,7 +62,7 @@ def _conv_bias_epilogue_kernel(
     x = tl.load(x_ptr + offs, mask=mask).to(tl.float32)
     b = tl.load(bias_ptr + c, mask=mask).to(tl.float32)
     # aten add_: fp32 opmath, one rounding to x.dtype.
-    y = (x + b).to(out_ptr.dtype.element_ty)
+    y = (x + b).to(x_ptr.dtype.element_ty)
     if HAS_RES:
         # Eager ``conv_out + h`` rounds the biased conv output first, then
         # adds the residual with a second rounding.
@@ -98,6 +98,8 @@ def can_use_conv_bias_epilogue(
     x: torch.Tensor,
     bias: torch.Tensor,
     residual: torch.Tensor | None = None,
+    *,
+    fp32_output: bool = False,
 ) -> bool:
     """True when ``x.add_(bias)`` (optionally ``+ residual``) can be replaced by
     the fused kernel with identical values and layout. Never raises."""
@@ -118,7 +120,7 @@ def can_use_conv_bias_epilogue(
             or (
                 isinstance(residual, torch.Tensor)
                 and residual.device == x.device
-                and residual.dtype == x.dtype
+                and residual.dtype == (torch.float32 if fp32_output else x.dtype)
                 and residual.shape == x.shape
                 and residual.stride() == x.stride()
             )
@@ -130,11 +132,14 @@ def conv_bias_epilogue(
     x: torch.Tensor,
     bias: torch.Tensor,
     residual: torch.Tensor | None = None,
+    *,
+    fp32_output: bool = False,
 ) -> torch.Tensor:
     """``x.dtype(x + bias)`` or ``x.dtype(x.dtype(x + bias) + residual)`` on a
     dense channels_last tensor, bit-exact vs aten. Raises on unsupported input;
-    guard with :func:`can_use_conv_bias_epilogue`."""
-    if not can_use_conv_bias_epilogue(x, bias, residual):
+    guard with :func:`can_use_conv_bias_epilogue`. With fp32_output the biased
+    value still rounds to x.dtype before promotion and FP32 residual addition."""
+    if not can_use_conv_bias_epilogue(x, bias, residual, fp32_output=fp32_output):
         raise ValueError(
             "unsupported input for conv_bias_epilogue: needs a CUDA dense "
             f"channels_last bf16/fp16/fp32 4D/5D tensor with C > 1, got shape "
@@ -142,7 +147,7 @@ def conv_bias_epilogue(
         )
     # Same cast autocast applies to the bias before the conv call.
     bias = bias.reshape(-1).to(x.dtype).contiguous()
-    out = torch.empty_like(x)
+    out = torch.empty_like(x, dtype=torch.float32 if fp32_output else x.dtype)
     total = out.numel()
     BLOCK = 4096
     grid = (triton.cdiv(total, BLOCK),)

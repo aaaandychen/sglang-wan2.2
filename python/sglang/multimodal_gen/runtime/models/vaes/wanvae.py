@@ -225,8 +225,25 @@ def _run_cached_causal_conv(
         out = conv(x, payload, residual=residual, skip_bias=skip_bias)
     else:
         if conv in _late_decode_convs.get():
+            # Cast only the padded convolution input. The temporal cache stays
+            # FP32. On CUDA the bias still rounds to half before the residual
+            # add, but promotion and addition can share the same output write.
+            defer = (
+                x.is_cuda
+                and conv.bias is not None
+                and conv_bias_epilogue is not None
+                and conv._halo_conv_forward is None
+                and not torch.compiler.is_compiling()
+            )
             with torch.autocast("cuda", dtype=torch.float16):
-                out = conv(x, payload, fp16_halo=x.is_cuda).float()
+                out = conv(x, payload, fp16_halo=x.is_cuda, defer_bias=defer)
+            if defer:
+                if can_use_conv_bias_epilogue(out, conv.bias, residual, fp32_output=True):
+                    out = conv_bias_epilogue(out, conv.bias, residual, fp32_output=True)
+                    residual = None
+                else:
+                    out = out + conv.bias.to(out.dtype).view(1, -1, 1, 1, 1)
+            out = out.float()
         else:
             out = conv(x, payload)
         if residual is not None:

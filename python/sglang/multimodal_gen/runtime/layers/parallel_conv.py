@@ -761,7 +761,10 @@ class SpatialParallelCausalConv3d(nn.Conv3d):
             )
         )
 
-    def forward(self, x, cache_x=None, *, fp16_halo=False):
+    def _without_bias(self, x):
+        return self._conv_forward(x, self.weight, None)
+
+    def forward(self, x, cache_x=None, *, fp16_halo=False, defer_bias=False):
         padding = list(self._padding)
         if spatial_parallel_decode_disabled():
             padding[2] = self.height_pad_top
@@ -787,6 +790,8 @@ class SpatialParallelCausalConv3d(nn.Conv3d):
                     self._halo_recv_bottom_buf,
                     self.parallel_group,
                 )
+                if defer_bias:
+                    return self._without_bias(x_padded)
                 return super().forward(x_padded)
             padding = list(self._padding)
         x = causal_conv3d_cat_pad(x, cache_x, padding)
@@ -797,7 +802,7 @@ class SpatialParallelCausalConv3d(nn.Conv3d):
             return F.conv3d(
                 x,
                 self.weight,
-                self.bias,
+                None if defer_bias else self.bias,
                 self.stride,
                 (0, 0, 0),
                 self.dilation,
@@ -808,7 +813,11 @@ class SpatialParallelCausalConv3d(nn.Conv3d):
         # extra Dynamo frames per conv when the ROCm hook is what runs.  The
         # hook is only ever installed on ROCm, so it doubles as the platform
         # check.
-        if self._halo_conv_forward is not None:
+        if defer_bias:
+            if self._halo_conv_forward is not None:
+                raise ValueError("Cannot defer bias for a custom halo convolution")
+            conv_forward = self._without_bias
+        elif self._halo_conv_forward is not None:
             conv_forward = self._halo_conv_forward
         else:
             conv_forward = super().forward

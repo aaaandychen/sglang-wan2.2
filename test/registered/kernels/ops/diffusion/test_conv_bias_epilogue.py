@@ -63,6 +63,17 @@ def test_conv_bias_epilogue_matches_aten(x_dtype, bias_dtype, shape):
     assert out_res.stride() == x.stride()
     assert torch.equal(out_res, ref_res)
 
+    # Wan late residuals retain FP32. The bias must still round to the
+    # convolution dtype before converting to FP32 and adding the skip path.
+    h32 = _dense(shape, torch.float32)
+    for residual in (None, h32):
+        assert can_use_conv_bias_epilogue(x, bias, residual, fp32_output=True)
+        actual = conv_bias_epilogue(x, bias, residual, fp32_output=True)
+        expected = ref.float() if residual is None else ref.float() + residual
+        assert actual.dtype == torch.float32
+        assert actual.stride() == x.stride()
+        assert torch.equal(actual, expected)
+
 
 @torch.no_grad()
 def test_conv_bias_epilogue_equals_conv_with_bias():
