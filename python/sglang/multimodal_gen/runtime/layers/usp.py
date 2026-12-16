@@ -469,6 +469,8 @@ def ulysses_head_group_pipelined_attention(
     v: torch.Tensor,
     attend,
     groups: int,
+    *,
+    pass_head_offset: bool = False,
 ) -> torch.Tensor:
     """Ulysses attention with the collective exchange pipelined over head groups.
 
@@ -476,7 +478,8 @@ def ulysses_head_group_pipelined_attention(
     ``attend(q, k, v)`` attends one head group over the gathered rows; it must
     treat heads independently, so the result is the sequential exchange's
     bytes. Every input exchange is queued up front on the collective stream
-    and group g's output exchange runs while group g + 1 attends.
+    and group g's output exchange runs while group g + 1 attends. Per-head
+    policies can request the first rank-local head number via head_offset.
     """
     group = get_sp_group().ulysses_group
     world_size = get_ulysses_parallel_world_size()
@@ -519,7 +522,11 @@ def ulysses_head_group_pipelined_attention(
     for g in range(groups):
         exchanges[g].wait()
         group_qkv = received[g].view(world_size * rows, group_heads, 3 * head_size)
-        group_out = attend(*group_qkv.split(head_size, dim=-1))
+        pieces = group_qkv.split(head_size, dim=-1)
+        if pass_head_offset:
+            group_out = attend(*pieces, head_offset=g * group_heads)
+        else:
+            group_out = attend(*pieces)
         exchanges.append(
             dist.all_to_all_single(out[g], group_out, group=group, async_op=True)
         )

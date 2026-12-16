@@ -1538,6 +1538,41 @@ class USPAttention(nn.Module):
                 q, k, v, ctx_attn_metadata, num_replicated_kv_prefix
             )
 
+        # The SM120 backend needs the offset into each rank's calibrated
+        # head budgets. Restrict this path to the four-way Wan replay shape
+        # and explicit group counts that divide the ten local heads.
+        if (
+            self.backend == AttentionBackendEnum.SPARGE_SM120
+            and envs.SGLANG_DIFFUSION_ULYSSES_PIPELINE_GROUPS in (2, 5, 10)
+            and sp_size == sp_ws == 4
+            and not qkv_pre_all_to_all
+            and q.shape == k.shape == v.shape == (1, 18900, 40, 128)
+            and q.is_cuda
+            and not torch.compiler.is_compiling()
+            and not torch.cuda.is_current_stream_capturing()
+        ):
+            from sglang.multimodal_gen.runtime.layers.usp import (
+                ulysses_head_group_pipelined_attention,
+            )
+
+            def attend_group(qg, kg, vg, *, head_offset):
+                return self.attn_impl.forward(
+                    qg.unsqueeze(0),
+                    kg.unsqueeze(0),
+                    vg.unsqueeze(0),
+                    ctx_attn_metadata,
+                    head_offset=head_offset,
+                ).squeeze(0)
+
+            return ulysses_head_group_pipelined_attention(
+                q[0],
+                k[0],
+                v[0],
+                attend_group,
+                envs.SGLANG_DIFFUSION_ULYSSES_PIPELINE_GROUPS,
+                pass_head_offset=True,
+            ).unsqueeze(0)
+
         if (
             sp_size > 1
             and not qkv_pre_all_to_all

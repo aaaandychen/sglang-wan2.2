@@ -215,7 +215,7 @@ class SpargeSM120Impl(FP8FlashAttentionSM120Impl):
         )
         return out.transpose(1, 2).contiguous()
 
-    def forward(self, query, key, value, attn_metadata):
+    def forward(self, query, key, value, attn_metadata, *, head_offset=None):
         if (
             query.ndim != 4
             or query.shape[0] != 1
@@ -227,6 +227,16 @@ class SpargeSM120Impl(FP8FlashAttentionSM120Impl):
             raise ValueError("sparge_sm120 expects BF16 self-attention [1,S,H,128]")
         step = get_forward_context().current_timestep
         keep = self.schedule.budget(step, self.layer)
+        if head_offset is not None:
+            width = query.shape[2]
+            if width not in (1, 2, 5) or head_offset not in range(0, 10, width):
+                raise ValueError("Expected aligned Ulysses groups of 1, 2 or 5 heads")
+            if keep == 1.0:
+                # Dense FP8 needs adjacent heads. The sparse pool reads strides.
+                query, key, value = (x.contiguous() for x in (query, key, value))
+            logger.info_once(
+                f"MeanSim SM120 Ulysses pipeline active: {10 // width} groups of {width} heads"
+            )
         if keep == 1.0:
             return self._run(query[0], key[0], value[0]).unsqueeze(0)
         head_blocks = ()
@@ -239,14 +249,15 @@ class SpargeSM120Impl(FP8FlashAttentionSM120Impl):
             layers = self.schedule._row(self.schedule.head_blocks, step, self.layer)
             if layers:
                 if (
-                    query.shape[1:3] != (75600, 10)
+                    query.shape[1] != 75600
+                    or (head_offset is None and query.shape[2] != 10)
                     or get_ulysses_parallel_world_size() != 4
                 ):
                     raise ValueError(
                         "Wan head budgets require 75,600 tokens and Ulysses 4"
                     )
-                start = 10 * get_ulysses_parallel_rank()
-                head_blocks = layers[self.layer][start : start + 10]
+                start = 10 * get_ulysses_parallel_rank() + (head_offset or 0)
+                head_blocks = layers[self.layer][start : start + query.shape[2]]
         plan = sparge_sm120_router.route(
             query,
             key,
