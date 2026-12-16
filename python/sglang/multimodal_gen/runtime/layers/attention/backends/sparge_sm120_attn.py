@@ -215,6 +215,35 @@ class SpargeSM120Impl(FP8FlashAttentionSM120Impl):
         )
         return out.transpose(1, 2).contiguous()
 
+    def try_lowbit_ulysses(self, q, k, v, group):
+        """Return None before any collective when this layer needs the BF16 path."""
+        step = get_forward_context().current_timestep
+        cfg = self.schedule
+        keep = cfg.budget(step, self.layer)
+        if keep == 1.0 or cfg.threshold(step, self.layer) is not None:
+            return None
+        budgets = cfg._row(cfg.head_blocks, step, self.layer)
+        if not budgets:
+            return None
+
+        from sglang.multimodal_gen.runtime.layers.attention.backends.sparge_sm120_exchange import (
+            Exchange,
+            pipelined,
+        )
+
+        start = 10 * torch.distributed.get_rank(group)
+        job = Exchange(
+            inputs=(q, k, v),
+            group=group,
+            keep=keep,
+            counts=budgets[self.layer][start : start + 10],
+            cap=cfg.head_capacity,
+            scale=self.softmax_scale,
+        )
+        result = pipelined(job)
+        logger.info_once("Wan SM120 low-bit Ulysses active on sparse steps")
+        return result
+
     def forward(self, query, key, value, attn_metadata, *, head_offset=None):
         if (
             query.ndim != 4

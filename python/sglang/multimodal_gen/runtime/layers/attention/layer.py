@@ -1555,6 +1555,16 @@ class USPAttention(nn.Module):
                 ulysses_head_group_pipelined_attention,
             )
 
+            if (
+                envs.SGLANG_DIFFUSION_WAN_LOWBIT_ULYSSES
+                and envs.SGLANG_DIFFUSION_ULYSSES_PIPELINE_GROUPS == 5
+            ):
+                result = self.attn_impl.try_lowbit_ulysses(
+                    q, k, v, get_sp_group().ulysses_group
+                )
+                if result is not None:
+                    return result
+
             def attend_group(qg, kg, vg, *, head_offset):
                 return self.attn_impl.forward(
                     qg.unsqueeze(0),
