@@ -660,8 +660,9 @@ class ComposedPipelineBase(ABC):
             )
 
         # reorder loading order to avoid OOM
-        component_load_specs: ComponentLoadSpec = order_component_load_specs(
-            component_load_specs
+        component_load_specs = order_component_load_specs(
+            component_load_specs,
+            component_weights_paths=server_args.component_weights_paths,
         )
         logger.info(
             "Memory-aware component load order: %s",

@@ -153,13 +153,27 @@ def infer_component_weight_size_bytes(component_model_path: str) -> int | None:
 
 def order_component_load_specs(
     component_specs: list[ComponentLoadSpec],
+    *,
+    component_weights_paths: dict[str, str] | None = None,
 ) -> list[ComponentLoadSpec]:
-    # load larger weight payloads before small helpers to reduce startup peak OOMs
+    # An override can replace a full precision checkpoint with a smaller
+    # serialized one. Rank the actual payload, keeping the model config path
+    # intact. A component quantized at load still needs its original weights.
+    overrides = component_weights_paths or {}
+
+    def payload_size(spec: ComponentLoadSpec) -> int:
+        override = overrides.get(spec.module_name)
+        if override:
+            size = infer_component_weight_size_bytes(override)
+            if size is not None:
+                return size
+        return infer_component_weight_size_bytes(spec.component_model_path) or 0
+
     return sorted(
         component_specs,
         key=lambda spec: (
             # 1. model size inferred from checkpoints
-            -(infer_component_weight_size_bytes(spec.component_model_path) or 0),
+            -payload_size(spec),
             # 2. infer from component name
             component_load_risk_rank(spec.load_module_name),
             _component_variant_priority(spec.load_module_name),

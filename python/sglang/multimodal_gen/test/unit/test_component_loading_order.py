@@ -128,3 +128,23 @@ def test_component_load_order_prefers_inferred_safetensors_size(tmp_path):
 
     assert ordered_names == ["text_encoder", "transformer", "scheduler"]
     assert infer_component_weight_size_bytes(str(large_encoder_path)) == 64
+
+
+def test_order_uses_overridden_payload_and_keeps_config_path(tmp_path):
+    full = tmp_path / "full.safetensors"
+    packed = tmp_path / "packed.safetensors"
+    _write_safetensors(full, 128)
+    _write_safetensors(packed, 32)
+    specs = [_spec("transformer", 0, str(full)), _spec("transformer_2", 1, str(full))]
+    for smaller in specs:
+        larger = specs[1 - smaller.index]
+        ordered = order_component_load_specs(
+            specs, component_weights_paths={smaller.module_name: str(packed)}
+        )
+        assert ordered == [larger, smaller]
+        assert ordered[1].component_model_path == str(full)
+
+    # Fall back to the known payload if an override cannot be sized locally.
+    assert order_component_load_specs(
+        specs, component_weights_paths={"transformer_2": str(tmp_path / "missing")}
+    ) == [specs[1], specs[0]]
