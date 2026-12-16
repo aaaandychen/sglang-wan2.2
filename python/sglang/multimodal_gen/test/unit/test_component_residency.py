@@ -1278,3 +1278,70 @@ def test_stage_exit_does_not_keep_unused_same_stage_expert(
     assert finished == expected_finished
     assert strategy.prefetch_for_use.call_args.args[1].component_name == "vae"
     assert manager._use_key(uses["transformer_2"]) not in manager._prefetched_use_keys
+
+
+@pytest.mark.parametrize(
+    "high, low, protect",
+    [
+        ("component-offload", "resident", True),
+        ("resident", "component-offload", False),
+        ("resident", "resident", False),
+        ("layerwise-offload", "resident", False),
+        ("component-offload", "component-offload", False),
+    ],
+)
+def test_wan_i2v_prefetch_order(high, low, protect, monkeypatch):
+    from sglang.multimodal_gen.configs.pipeline_configs.wan import (
+        Wan2_2_I2V_A14B_Config,
+    )
+    from sglang.multimodal_gen.runtime.pipelines.wan_i2v_pipeline import (
+        WanImageToVideoPipeline,
+    )
+    from sglang.multimodal_gen.runtime.pipelines_core.stages.image_encoding import (
+        ImageVAEEncodingStage,
+    )
+
+    server = SimpleNamespace(
+        pipeline_config=Wan2_2_I2V_A14B_Config(),
+        residency_mode={"transformer": high, "transformer_2": low}.__getitem__,
+        enable_layerwise_nvtx_marker=False,
+        component_precisions={},
+    )
+    pipeline = SimpleNamespace(
+        modules={
+            name: torch.nn.Linear(2, 2) for name in ("text_encoder", "vae", "transformer")
+        },
+        component_residency_strategies={},
+        add_standard_ti2v_stages=Mock(),
+    )
+    WanImageToVideoPipeline.create_pipeline_stages(pipeline, server)
+    opts = pipeline.add_standard_ti2v_stages.call_args.kwargs["image_vae_stage_kwargs"]
+    monkeypatch.setattr(
+        "sglang.multimodal_gen.runtime.pipelines_core.stages.base.get_global_server_args",
+        lambda: server,
+    )
+    image = ImageVAEEncodingStage(pipeline.modules["vae"], **opts)
+    assert image.component_uses(server)[0].memory_intensive is protect
+    if not protect:
+        return
+    text = _Stage(ComponentUse("text", "text_encoder"))
+    denoise = _Stage(ComponentUse("denoise", "transformer", memory_intensive=True))
+    pipeline._stage_name_mapping = {"text": text, "image": image, "denoise": denoise}
+    batch = SimpleNamespace(is_warmup=False)
+    manager = ComponentResidencyManager(pipeline, server)
+    manager.refresh_pipeline(pipeline)
+    manager.begin_request([text, image, denoise], batch, server)
+    high_strategy = Mock(spec=ComponentOffloadStrategy)
+    high_strategy.prefetch_for_use.return_value = True
+    resident = Mock(spec=ResidentStrategy)
+    manager.strategy_for = lambda name, module: (
+        high_strategy if name == "transformer" else resident
+    )
+    manager.before_stage(text, 0, batch, server)
+    manager.begin_stage()
+    manager.end_stage()
+    manager.before_stage(image, 1, batch, server)
+    manager.begin_stage()
+    high_strategy.prefetch_for_use.assert_not_called()
+    manager.end_stage()
+    high_strategy.prefetch_for_use.assert_called_once()

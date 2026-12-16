@@ -885,11 +885,13 @@ class ImageVAEEncodingStage(PipelineStage):
         self,
         vae: ParallelTiledVAE,
         component_name: str = "vae",
+        memory_intensive: bool = False,
         **kwargs,
     ) -> None:
         super().__init__()
         self.vae: ParallelTiledVAE = vae
         self.component_name = component_name
+        self.memory_intensive = memory_intensive
 
     def component_uses(
         self, server_args: ServerArgs, stage_name: str | None = None
@@ -903,6 +905,7 @@ class ImageVAEEncodingStage(PipelineStage):
                 stage_name,
                 self.component_name,
                 target_dtype=vae_dtype,
+                memory_intensive=self.memory_intensive,
             )
         ]
 
