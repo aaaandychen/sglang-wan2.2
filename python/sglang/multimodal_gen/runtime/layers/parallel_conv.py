@@ -761,7 +761,7 @@ class SpatialParallelCausalConv3d(nn.Conv3d):
             )
         )
 
-    def forward(self, x, cache_x=None):
+    def forward(self, x, cache_x=None, *, fp16_halo=False):
         padding = list(self._padding)
         if spatial_parallel_decode_disabled():
             padding[2] = self.height_pad_top
@@ -771,7 +771,14 @@ class SpatialParallelCausalConv3d(nn.Conv3d):
             # zero halo rows; the halos then arrive in place, so the input is
             # never copied again to concatenate them
             padding[2] = padding[3] = self.height_halo_size
-            x_padded = cat_pad_channels_last_3d(x, cache_x, padding)
+            # The Wan FP16 residual path casts the whole padded tensor for
+            # conv3d. Cast once on store, before exchanging the halo rows.
+            x_padded = cat_pad_channels_last_3d(
+                x,
+                cache_x,
+                padding,
+                output_dtype=torch.float16 if fp16_halo else None,
+            )
             if x_padded is not None:
                 self._halo_recv_top_buf, self._halo_recv_bottom_buf = fill_halo_rows_(
                     x_padded,

@@ -642,6 +642,17 @@ def test_cat_pad_channels_last_3d_bitwise(dtype, c, t, h, w, cache_t, pads, x_la
     assert keep.is_contiguous(memory_format=torch.channels_last_3d)
     assert torch.equal(keep, want)
 
+    # Wan residual conv casts the padded input before the halo exchange.
+    # Never round the FP32 activation history used by the next chunk.
+    if dtype == torch.float32:
+        cast, history = cat_pad_channels_last_3d(
+            x, cache, pads, keep_cache_t=2, output_dtype=torch.float16
+        )
+        assert cast.dtype == torch.float16
+        assert cast.is_contiguous(memory_format=torch.channels_last_3d)
+        assert torch.equal(cast, ref.half())
+        assert history.dtype == dtype and torch.equal(history, want)
+
 
 @torch.no_grad()
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])

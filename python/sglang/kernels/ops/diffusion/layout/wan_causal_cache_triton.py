@@ -115,6 +115,8 @@ def cat_pad_channels_last_3d(
     cache_x: torch.Tensor | None,
     padding: list[int] | tuple[int, ...],
     keep_cache_t: int = 0,
+    *,
+    output_dtype: torch.dtype | None = None,
 ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor] | None:
     """``contiguous_cl3d(F.pad(cat([cache_x, x], dim=2), padding))`` in one pass.
 
@@ -125,7 +127,8 @@ def cat_pad_channels_last_3d(
     the same pass also emits the compact next-chunk feature cache (the
     unpadded interior of the last ``keep_cache_t`` frames) and returns the
     ``(conv_input, cache)`` pair. Returns ``None`` when the request is
-    unsupported so callers can fall back.
+    unsupported so callers can fall back. Only the padded output is cast
+    when output_dtype is set. History retains the original activation dtype.
     """
     pw_l, pw_r, ph_t, ph_b, pt_front, pt_back = padding
     if pw_l != pw_r or ph_t != ph_b or pt_back != 0:
@@ -156,7 +159,7 @@ def cat_pad_channels_last_3d(
     out = torch.empty(
         (B, C, out_t, out_h, out_w),
         device=x.device,
-        dtype=x.dtype,
+        dtype=x.dtype if output_dtype is None else output_dtype,
         memory_format=torch.channels_last_3d,
     )
     total = out.numel()

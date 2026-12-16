@@ -226,7 +226,7 @@ def _run_cached_causal_conv(
     else:
         if conv in _late_decode_convs.get():
             with torch.autocast("cuda", dtype=torch.float16):
-                out = conv(x, payload).float()
+                out = conv(x, payload, fp16_halo=x.is_cuda).float()
         else:
             out = conv(x, payload)
         if residual is not None:
