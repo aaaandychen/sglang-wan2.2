@@ -111,6 +111,10 @@ def main():
     args.add_argument("--runs", type=Path, nargs="+", required=True)
     args.add_argument("--out", type=Path, required=True)
     args.add_argument("--device", default="cuda")
+    args.add_argument(
+        "--include-repeats", action="store_true",
+        help="Compare timed videos too, even if only the reference round saved latents.",
+    )
     opts = args.parse_args()
     torch.backends.cudnn.allow_tf32 = False
     cv2.setNumThreads(1)
@@ -130,7 +134,8 @@ def main():
             ):
                 continue
             if (
-                not (run / "matrix.json").exists()
+                not opts.include_repeats
+                and not (run / "matrix.json").exists()
                 and not (run / (r["name"] + ".pt")).exists()
             ):
                 continue

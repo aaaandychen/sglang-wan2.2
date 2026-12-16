@@ -5,7 +5,7 @@ cd /sgl-workspace/sglang/benchmark/wan22_i2v
 export CUDA_VISIBLE_DEVICES=0,1,2,3 PYTHONDONTWRITEBYTECODE=1
 export PYTHONPATH=/sgl-workspace/sglang/python:$PWD
 [[ -f /exp/.wan22-results ]] || exit 1
-mode=${1:?capture, layer, edge, verify, pv-bench, pv-test, pv-profile, pv-hardware, pv-pair, pv-cta, pv-export, study, head-pair, formal, profile, test or quality}
+mode=${1:?capture, layer, edge, verify, pv-bench, pv-test, pv-profile, pv-hardware, pv-pair, pv-cta, pv-export, study, head-pair, formal, profile, test, quality or quality-all}
 id=${2:?fresh result directory name}
 shift 2
 [[ $id =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
@@ -19,7 +19,7 @@ echo "$out"
 exec >"$out/log" 2>&1
 trap 'echo $? >"$out/exit"' EXIT
 # Build into this job's private artifact directory, never site-packages.
-if [[ $mode == pv-* || ( $mode != quality && ( ${1:-} == pv_* || ${2:-} == pv_* ) ) ]]; then
+if [[ $mode == pv-* || ( $mode != quality* && ( ${1:-} == pv_* || ${2:-} == pv_* ) ) ]]; then
     python stage1/build_pv.py "$out/build"
     export PYTHONPATH="$out/build:$PYTHONPATH"
 fi
@@ -75,12 +75,16 @@ case "$mode" in
         esac
         python -u "stage1/${run[0]}" "${run[@]:1}" --inputs "$base/${1:-capture}" --out "$out"
         exit 0 ;;
-    quality)
+    quality|quality-all)
         export CUDA_VISIBLE_DEVICES=0 TORCH_HOME="$base/metrics"
         export PYTHONPATH="$base/metrics/packages:$PYTHONPATH"
         ref=${1:?reference id}
         shift
-        python -u stage1/quality.py --out "$out" --baseline "$base/$ref" --runs "${@/#/$base/}"
+        flags=()
+        if [[ $mode == quality-all ]]; then
+            flags+=(--include-repeats)
+        fi
+        python -u stage1/quality.py "${flags[@]}" --out "$out" --baseline "$base/$ref" --runs "${@/#/$base/}"
         exit 0 ;;
 esac
 backend=sparge_sm120
