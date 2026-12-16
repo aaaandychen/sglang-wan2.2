@@ -1,0 +1,7 @@
+comparison,case,first_mismatch,1_text,1_image,1_latent,1_velocity,2_latent,2_velocity,3_latent,3_velocity,4_latent,4_velocity,pt,mp4
+signal02,i2v-05,,,,,,,,,,,,,
+signal02,i2v-10,,,,,,,,,,,,,
+signal03,i2v-05,,,,,,,,,,,,,
+signal03,i2v-10,,,,,,,,,,,,,
+signal02 vs signal03,i2v-05,,,,,,,,,,,,,
+signal02 vs signal03,i2v-10,,,,,,,,,,,,,

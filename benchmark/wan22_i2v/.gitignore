@@ -3,3 +3,5 @@ __pycache__/
 
 !/reports/stage1/*.csv
 !/reports/nvfp4/*.csv
+!/reports/vae/*.csv
+!/reports/ulysses/*.csv

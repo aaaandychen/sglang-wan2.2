@@ -1,0 +1,7 @@
+comparison,case,first_mismatch,1_text,1_image,1_latent,1_velocity,2_latent,2_velocity,3_latent,3_velocity,4_latent,4_velocity,pt,mp4
+signal01,i2v-05,1_image,,"0,1,2,3",,"0,1,2,3","0,1,2,3","0,1,2,3","0,1,2,3","0,1,2,3","0,1,2,3","0,1,2,3",changed,changed
+signal01,i2v-10,1_image,,"0,1,2,3",,"0,1,2,3","0,1,2,3","0,1,2,3","0,1,2,3","0,1,2,3","0,1,2,3","0,1,2,3",changed,changed
+signal02,i2v-05,,,,,,,,,,,,,
+signal02,i2v-10,,,,,,,,,,,,,
+signal01 vs signal02,i2v-05,,,,,,,,,,,,,
+signal01 vs signal02,i2v-10,1_image,,"0,1,2,3",,"0,1,2,3","0,1,2,3","0,1,2,3","0,1,2,3","0,1,2,3","0,1,2,3","0,1,2,3",changed,changed
