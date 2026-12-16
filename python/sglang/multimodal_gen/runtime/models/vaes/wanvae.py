@@ -137,6 +137,42 @@ def _fused_conv_cache_supported(conv: nn.Module, x: torch.Tensor) -> bool:
     )
 
 
+_late_decode_convs = contextvars.ContextVar(
+    "wan_late_decode_convs", default=frozenset()
+)
+
+
+@contextmanager
+def use_wan_fp16_late_convs(vae, depth=2):
+    """Limit FP16 to the selected trailing decoder residual blocks."""
+    if depth is True:  # Legacy programmatic flag.
+        depth = 2
+    if depth not in (2, 3, 4):
+        raise ValueError("Expected 2, 3 or 4 trailing Wan decoder blocks")
+    if not isinstance(vae, AutoencoderKLWan) or not vae.use_feature_cache:
+        raise ValueError("Late FP16 convolutions require the cached Wan decoder")
+    blocks = vae.decoder.up_blocks
+    targets = frozenset(
+        conv
+        for block in blocks[-depth:]
+        for resnet in block.resnets
+        for conv in (resnet.conv1, resnet.conv2)
+    )
+    if (
+        len(blocks) != 4
+        or len(targets) != depth * 6
+        or not all(isinstance(conv, SpatialParallelCausalConv3d) for conv in targets)
+    ):
+        raise ValueError(
+            "Expected six residual convolutions per Wan A14B upsampling block"
+        )
+    token = _late_decode_convs.set(targets)
+    try:
+        yield
+    finally:
+        _late_decode_convs.reset(token)
+
+
 def _run_cached_causal_conv(
     conv: nn.Module,
     x: torch.Tensor,
@@ -188,7 +224,11 @@ def _run_cached_causal_conv(
     if isinstance(conv, WanCausalConv3d):
         out = conv(x, payload, residual=residual, skip_bias=skip_bias)
     else:
-        out = conv(x, payload)
+        if conv in _late_decode_convs.get():
+            with torch.autocast("cuda", dtype=torch.float16):
+                out = conv(x, payload).float()
+        else:
+            out = conv(x, payload)
         if residual is not None:
             out = out + residual
     cache_list[idx] = cache_x

@@ -6,6 +6,7 @@ Decoding stage for diffusion pipelines.
 """
 
 import weakref
+from contextlib import nullcontext
 
 import torch
 import torch.nn as nn
@@ -421,9 +422,36 @@ class DecodingStage(PipelineStage):
 
             # The decoder fast paths re-associate the reference operators
             # without lowering any precision, so they belong to "lossless".
-            with use_vae_fast_path(
-                vae,
-                quality_allows(batch.sampling_params.quality, "lossless"),
+            late_convs = nullcontext()
+            if getattr(
+                server_args, "wan_i2v_fp16_late_convs", False
+            ) and quality_allows(batch.sampling_params.quality, "high"):
+                from sglang.multimodal_gen.configs.pipeline_configs.wan import (
+                    Wan2_2_I2V_A14B_Config,
+                )
+                from sglang.multimodal_gen.runtime.models.vaes.wanvae import (
+                    use_wan_fp16_late_convs,
+                )
+
+                if (
+                    type(server_args.pipeline_config) is not Wan2_2_I2V_A14B_Config
+                    or vae_dtype != torch.float32
+                    or not batch.latents.is_cuda
+                    or server_args.enable_torch_compile
+                ):
+                    raise ValueError(
+                        "Late FP16 convolutions require eager CUDA Wan2.2 I2V A14B with FP32 VAE"
+                    )
+                late_convs = use_wan_fp16_late_convs(
+                    vae, server_args.wan_i2v_fp16_late_convs
+                )
+
+            with (
+                use_vae_fast_path(
+                    vae,
+                    quality_allows(batch.sampling_params.quality, "lossless"),
+                ),
+                late_convs,
             ):
                 try:
                     if stream is None:

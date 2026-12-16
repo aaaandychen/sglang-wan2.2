@@ -388,6 +388,7 @@ class ServerArgs(DisaggServerArgsMixin):
     # mutually exclusive with dp/replicate for the lifetime of the model
     encoder_parallel: str = "auto"
     wan_i2v_reuse_prefix: bool = False
+    wan_i2v_fp16_late_convs: int = 0
     wan_rank0_text_encoder: bool = False
     wan_t5_fp32_on_device: bool = False
 
@@ -2552,6 +2553,17 @@ class ServerArgs(DisaggServerArgsMixin):
             action="store_true",
             help="Keep BF16 Wan I2V T5 snapshots on CPU and run the encoder in FP32. "
             "Use with --text-encoder-precisions bf16 and text_encoder=snapshot-offload.",
+        )
+        parser.add_argument(
+            "--wan-i2v-fp16-late-convs",
+            type=int,
+            nargs="?",
+            const=2,
+            default=0,
+            choices=(0, 2, 3, 4),
+            help="Use FP16 residual convolutions in the last N Wan2.2 I2V A14B "
+            "decoder upsampling blocks (bare flag: 2, disabled: 0). Changes pixels. "
+            "Requires quality high, CUDA and FP32 VAE.",
         )
         parser.add_argument(
             "--wan-i2v-reuse-prefix",
