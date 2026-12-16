@@ -387,6 +387,7 @@ class ServerArgs(DisaggServerArgsMixin):
     # (see --encoder-parallel); fold shards the weights at load time, so it is
     # mutually exclusive with dp/replicate for the lifetime of the model
     encoder_parallel: str = "auto"
+    wan_i2v_reuse_prefix: bool = False
     wan_rank0_text_encoder: bool = False
     wan_t5_fp32_on_device: bool = False
 
@@ -2551,6 +2552,11 @@ class ServerArgs(DisaggServerArgsMixin):
             action="store_true",
             help="Keep BF16 Wan I2V T5 snapshots on CPU and run the encoder in FP32. "
             "Use with --text-encoder-precisions bf16 and text_encoder=snapshot-offload.",
+        )
+        parser.add_argument(
+            "--wan-i2v-reuse-prefix",
+            action="store_true",
+            help="Reuse stable features of zero frames in the Wan2.2 I2V A14B VAE encoder.",
         )
         parser.add_argument(
             "--wan-rank0-text-encoder",

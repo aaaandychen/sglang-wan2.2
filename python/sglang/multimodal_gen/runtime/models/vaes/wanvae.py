@@ -1051,6 +1051,54 @@ class WanDistResidualDownBlock(WanResidualDownBlock):
         )
 
 
+class _I2VPrefix:
+    """Request-local state for a single image followed by zero frames.
+
+    Chunk 0 contains frame 0. Chunk i > 0 ends at frame 4*i. The three
+    downsamplers have temporal receptive fields 11, 21, 41 and their first
+    outputs in chunk i end at frames 4*i-3, 4*i-2, 4*i. The first chunks
+    whose entire output no longer sees frame 0 are therefore 4, 6, 11.
+    Compute each such chunk in full at that boundary, then resume *after*
+    it for later chunks. Subsequent layers still advance their own history.
+    """
+
+    boundaries = {4: 2, 6: 5, 11: 8}
+
+    def __init__(self, encoder):
+        blocks = encoder.down_blocks
+        # The cut points below are specific to the A14B Wan 2.1 VAE.
+        if len(blocks) != 11 or encoder.conv_in.kernel_size[0] != 3:
+            raise ValueError("Unexpected Wan I2V encoder structure")
+        for i, mode in ((2, "downsample2d"), (5, "downsample3d"), (8, "downsample3d")):
+            if not isinstance(blocks[i], WanResample) or blocks[i].mode != mode:
+                raise ValueError("Unexpected Wan I2V downsampling schedule")
+            if mode == "downsample3d":
+                conv = blocks[i].time_conv
+                if conv.kernel_size[0] != 3 or conv.stride[0] != 2:
+                    raise ValueError("Unexpected temporal downsampling kernel")
+            for block in (blocks[i - 2], blocks[i - 1]):
+                if not isinstance(block, WanResidualBlock) or any(
+                    (conv.kernel_size[0], conv.stride[0], conv.dilation[0]) != (3, 1, 1)
+                    for conv in (block.conv1, block.conv2)
+                ):
+                    raise ValueError("Unexpected Wan I2V residual block")
+        self.chunk = 0
+        self.next_layer = 0
+        self.next_slot = 0
+        self.value = None
+        self.heights = (None, None)
+
+    def save(self, index, value, heights):
+        self.value = value
+        self.heights = heights
+        self.next_layer = index + 1
+        self.next_slot = feat_idx.get()
+        # These layers will never execute again during this encode. Retain
+        # the slot numbers so that the suffix reads its own causal histories.
+        cache = feat_cache.get()
+        cache[: self.next_slot] = [None] * self.next_slot
+
+
 class WanEncoder3d(nn.Module):
     r"""
     A 3D encoder module.
@@ -1171,28 +1219,32 @@ class WanEncoder3d(nn.Module):
             self.world_size = get_sp_world_size()
             self.rank = get_sp_parallel_rank()
 
-    def forward(self, x):
+    def forward(self, x, *, prefix: _I2VPrefix | None = None):
         expected_local_height = None
         expected_height = None
-        if self.use_parallel_encode and self.world_size > 1:
-            x, expected_height, expected_local_height = split_for_parallel_encode(
-                x, self.downsample_count, self.world_size, self.rank
-            )
-
-        _feat_cache = feat_cache.get()
-        _feat_idx = feat_idx.get()
-        if _feat_cache is not None:
-            idx = _feat_idx
-            x = _run_cached_causal_conv(self.conv_in, x, _feat_cache, idx)
-            _feat_idx += 1
-            feat_cache.set(_feat_cache)
-            feat_idx.set(_feat_idx)
+        if prefix is not None and prefix.value is not None:
+            x = prefix.value
+            expected_height, expected_local_height = prefix.heights
+            feat_idx.set(prefix.next_slot)
         else:
-            x = self.conv_in(x)
+            if self.use_parallel_encode and self.world_size > 1:
+                x, expected_height, expected_local_height = split_for_parallel_encode(
+                    x, self.downsample_count, self.world_size, self.rank
+                )
+            cache = feat_cache.get()
+            if cache is not None:
+                idx = feat_idx.get()
+                x = _run_cached_causal_conv(self.conv_in, x, cache, idx)
+                feat_idx.set(idx + 1)
+            else:
+                x = self.conv_in(x)
 
-        ## downsamples
-        for layer in self.down_blocks:
-            x = layer(x)
+        start = prefix.next_layer if prefix is not None else 0
+        boundary = prefix.boundaries.get(prefix.chunk) if prefix is not None else None
+        for i in range(start, len(self.down_blocks)):
+            x = self.down_blocks[i](x)
+            if prefix is not None and i == boundary:
+                prefix.save(i, x, (expected_height, expected_local_height))
 
         ## middle
         if self.use_parallel_encode and self.world_size > 1:
@@ -1718,8 +1770,42 @@ class AutoencoderKLWan(ParallelTiledVAE):
         self._causal_decode_initialized = True
         return out
 
+    def _encode_i2v(self, image: torch.Tensor, frames: int) -> torch.Tensor:
+        """Equivalent to encoding [image, zeros], never a general video."""
+        if (
+            self.training
+            or torch.is_grad_enabled()
+            or not self.use_feature_cache
+            or self.config.patch_size is not None
+            or image.ndim != 5
+            or image.shape[2] != 1
+            or frames < 5
+            or (frames - 1) % 4
+        ):
+            raise ValueError(
+                "I2V prefix reuse requires a single image, 4n+1 frames and cached Wan VAE inference"
+            )
+        prefix = _I2VPrefix(self.encoder)
+        zeros = image.new_zeros((*image.shape[:2], 4, *image.shape[-2:]))
+        # The original cat with an NCTHW zero suffix materializes a channels-first
+        # input. RGB preprocessing can return channels-last even at T=1.
+        chunks = [self.encoder(image.contiguous())]
+        for i in range(1, 1 + (frames - 1) // 4):
+            feat_idx.set(0)
+            prefix.chunk = i
+            chunks.append(self.encoder(zeros, prefix=prefix))
+        return torch.cat(chunks, dim=2)
+
     @cached_vae_encode
-    def encode(self, x: torch.Tensor) -> torch.Tensor:
+    def encode(self, x: torch.Tensor, *, i2v_frames: int | None = None) -> torch.Tensor:
+        if i2v_frames is not None:
+            self.clear_cache()
+            try:
+                with forward_context(feat_cache_arg=self._enc_feat_map, feat_idx_arg=0):
+                    out = self._encode_i2v(x, i2v_frames)
+                return DiagonalGaussianDistribution(self.quant_conv(out))
+            finally:
+                self.clear_cache()
         if self.use_feature_cache:
             self.clear_cache()
             if self.config.patch_size is not None:

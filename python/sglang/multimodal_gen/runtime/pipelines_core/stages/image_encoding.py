@@ -923,6 +923,18 @@ class ImageVAEEncodingStage(PipelineStage):
 
         num_frames = batch.num_frames
 
+        # Only this pipeline constructs a single reference image with an
+        # unmodified zero suffix. Never infer zero frames from device values.
+        reuse_prefix = getattr(server_args, "wan_i2v_reuse_prefix", False)
+        if reuse_prefix:
+            from sglang.multimodal_gen.configs.pipeline_configs.wan import (
+                Wan2_2_I2V_A14B_Config,
+            )
+
+            if type(server_args.pipeline_config) is not Wan2_2_I2V_A14B_Config:
+                raise ValueError("--wan-i2v-reuse-prefix requires Wan2.2 I2V A14B")
+            reuse_prefix = num_frames > 1
+
         images = (
             batch.vae_image if batch.vae_image is not None else batch.condition_image
         )
@@ -955,7 +967,7 @@ class ImageVAEEncodingStage(PipelineStage):
                 # (B, C, H, W) -> (B, C, 1, H, W)
                 image = image.unsqueeze(2)
 
-                if num_frames == 1:
+                if num_frames == 1 or reuse_prefix:
                     video_condition = image
                 else:
                     video_condition = torch.cat(
@@ -990,9 +1002,12 @@ class ImageVAEEncodingStage(PipelineStage):
                     with temporary_module_dtype(
                         self.vae, vae_dtype, enabled=should_cast_vae
                     ) as vae:
-                        latent_dist: DiagonalGaussianDistribution = vae.encode(
-                            video_condition
-                        )
+                        if reuse_prefix:
+                            latent_dist = vae.encode(
+                                video_condition, i2v_frames=num_frames
+                            )
+                        else:
+                            latent_dist = vae.encode(video_condition)
                     # for auto_encoder from diffusers
                     if isinstance(latent_dist, AutoencoderKLOutput):
                         latent_dist = latent_dist.latent_dist
